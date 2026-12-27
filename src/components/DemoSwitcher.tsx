@@ -15,8 +15,7 @@ export function DemoSwitcher() {
   const pathname = usePathname();
 
   return (
-    <nav className="demo-switcher" aria-label="Naseeb route preview switcher">
-      <span className="demo-switcher__label">Naseeb Demo</span>
+    <nav className="demo-switcher" aria-label="Naseeb workspace switcher">
       {DEMO_ROUTES.map((route) => {
         const isActive =
           route.href === "/"

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Link from "next/link";
 import { Fraunces, Plus_Jakarta_Sans } from "next/font/google";
 import { BrandHeader } from "@/components/BrandHeader";
 import { DisclaimerBanner } from "@/components/DisclaimerBanner";
@@ -21,7 +22,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   metadataBase: new URL("https://naseeb.one"),
   title: {
-    default: "Find Your Naseeb — naseeb.one",
+    default: "Find Your Naseeb",
     template: "%s · Find Your Naseeb",
   },
   description:
@@ -29,18 +30,25 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://naseeb.one",
   },
+  icons: {
+    icon: [
+      { url: "/brand/favicon.svg", type: "image/svg+xml" },
+      { url: "/brand/png/favicon-32.png", sizes: "32x32", type: "image/png" },
+    ],
+    apple: "/brand/png/app-icon-180.png",
+  },
   openGraph: {
     type: "website",
     url: "https://naseeb.one",
     siteName: "Find Your Naseeb",
-    title: "Find Your Naseeb — naseeb.one",
+    title: "Find Your Naseeb",
     description:
-      "Editorial concept and entry shell for Find Your Naseeb (naseeb.one). Draft specification, non-fatwa preview.",
+      "Editorial concept and entry shell for Find Your Naseeb. Draft specification, non-fatwa preview.",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0C1C17",
+  themeColor: "#3E685B",
 };
 
 export default function RootLayout({
@@ -59,8 +67,19 @@ export default function RootLayout({
         <main id="top">{children}</main>
         <footer className="site-footer">
           <div className="wrap site-footer__inner">
-            <span>Find Your Naseeb &middot; naseeb.one</span>
-            <span>Draft specification &middot; Non-fatwa concept shell</span>
+            <span className="site-footer__brand">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/mark-on-light.svg" alt="" width={20} height={20} aria-hidden="true" />
+              Find Your Naseeb
+            </span>
+            <nav className="site-footer__links" aria-label="Footer navigation">
+              <Link href="/">Overview</Link>
+              <Link href="/seeker">Seeker</Link>
+              <Link href="/wali">Wali</Link>
+              <Link href="/scholar">Scholar</Link>
+              <Link href="/closure">Closure</Link>
+            </nav>
+            <span>Draft specification &middot; Non-fatwa concept</span>
           </div>
         </footer>
       </body>
