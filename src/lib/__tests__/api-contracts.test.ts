@@ -1,0 +1,432 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { verifyAuditChain } from "../audit";
+import {
+  extractIdempotencyKey,
+  resolveActorFromHeaders,
+  toSafeMessageProjection,
+  type ActorContext,
+  type ProposalRecord,
+  type SafeMessageProjection,
+} from "../server/contracts";
+import {
+  InMemoryNaseebStore,
+  getSupabaseServerReadiness,
+  handleCreateProposal,
+  handleProposalDecision,
+  handleSendMessage,
+} from "../server/store";
+
+function createSeededStore(options: { verifiedWalis?: boolean } = {}) {
+  const verified = options.verifiedWalis ?? true;
+  let ticks = 0;
+  const store = new InMemoryNaseebStore({
+    clock: () => {
+      ticks += 1;
+      return new Date(Date.UTC(2026, 11, 27, 15, 0, ticks));
+    },
+  });
+
+  store.seedProfile({
+    id: "wali-1",
+    role: "wali",
+    displayAlias: "Wali One",
+    verificationStatus: verified ? "verified" : "pending",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: "wali-2",
+    role: "wali",
+    displayAlias: "Wali Two",
+    verificationStatus: verified ? "verified" : "unverified",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: "seeker-1",
+    role: "seeker",
+    displayAlias: "Seeker One",
+    verificationStatus: "verified",
+    waliId: "wali-1",
+  });
+  store.seedProfile({
+    id: "seeker-2",
+    role: "seeker",
+    displayAlias: "Seeker Two",
+    verificationStatus: "verified",
+    waliId: "wali-2",
+  });
+  store.seedProfile({
+    id: "seeker-3",
+    role: "seeker",
+    displayAlias: "Seeker Three",
+    verificationStatus: "verified",
+    waliId: "wali-1",
+  });
+  store.seedProfile({
+    id: "ustadh-1",
+    role: "ustadh",
+    displayAlias: "Ustadh One",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: "ustadhah-1",
+    role: "ustadhah",
+    displayAlias: "Ustadhah One",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+
+  return store;
+}
+
+const USTADH: ActorContext = { id: "ustadh-1", role: "ustadh" };
+const USTADHAH: ActorContext = { id: "ustadhah-1", role: "ustadhah" };
+const SEEKER_1: ActorContext = { id: "seeker-1", role: "seeker" };
+const SEEKER_2: ActorContext = { id: "seeker-2", role: "seeker" };
+const SEEKER_3: ActorContext = { id: "seeker-3", role: "seeker" };
+
+function asRecord(body: unknown): Record<string, unknown> {
+  return body as Record<string, unknown>;
+}
+
+describe("api contracts — headers & readiness", () => {
+  it("requires valid Idempotency-Key header", () => {
+    const missing = extractIdempotencyKey(new Headers());
+    assert.equal(missing.ok, false);
+    if (!missing.ok) {
+      assert.equal(missing.response.status, 400);
+      assert.equal(missing.response.body.error.code, "MISSING_IDEMPOTENCY_KEY");
+    }
+
+    const valid = extractIdempotencyKey(
+      new Headers({ "idempotency-key": "req-key-0001" }),
+    );
+    assert.equal(valid.ok, true);
+  });
+
+  it("fails closed in production actor resolution", () => {
+    const res = resolveActorFromHeaders(
+      new Headers({
+        "x-naseeb-actor-id": "ustadh-1",
+        "x-naseeb-actor-role": "ustadh",
+      }),
+      { nodeEnv: "production" },
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.response.status, 401);
+      assert.equal(res.response.body.error.code, "UNAUTHORIZED");
+    }
+  });
+
+  it("reports Supabase readiness flags without leaking secrets", () => {
+    const status = getSupabaseServerReadiness({
+      NODE_ENV: "test",
+      NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+      SUPABASE_SERVICE_ROLE_KEY: "secret-placeholder",
+    } as NodeJS.ProcessEnv);
+
+    assert.deepEqual(status, {
+      supabaseConfigured: true,
+      hasUrl: true,
+      hasPublishableKey: true,
+      hasServiceRoleKey: true,
+    });
+    assert.equal(JSON.stringify(status).includes("secret-placeholder"), false);
+  });
+});
+
+describe("POST /api/proposals — idempotency & concurrency", () => {
+  it("replays cached response on duplicate key and rejects mismatched payload with 409", () => {
+    const store = createSeededStore();
+
+    const first = handleCreateProposal(store, USTADH, "prop-key-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    assert.equal(first.status, 201);
+    assert.equal(first.replayed, false);
+
+    // Reordered keys produce same canonical fingerprint -> replay
+    const replay = handleCreateProposal(store, USTADH, "prop-key-0001", {
+      recipientId: "seeker-2",
+      proposerId: "seeker-1",
+    });
+    assert.equal(replay.status, 201);
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.body, first.body);
+
+    // Same key with different payload -> 409
+    const mismatch = handleCreateProposal(store, USTADH, "prop-key-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-3",
+    });
+    assert.equal(mismatch.status, 409);
+    assert.equal(
+      (mismatch.body as { error: { code: string } }).error.code,
+      "CONFLICT_IDEMPOTENCY_MISMATCH",
+    );
+  });
+
+  it("enforces at most one active proposal per seeker (including cross-column) and writes audit chain", () => {
+    const store = createSeededStore();
+
+    const created = handleCreateProposal(store, USTADH, "prop-key-0002", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    assert.equal(created.status, 201);
+
+    // Cross-column conflict: seeker-2 already active as recipient
+    const conflict = handleCreateProposal(store, USTADH, "prop-key-0003", {
+      proposerId: "seeker-2",
+      recipientId: "seeker-3",
+    });
+    assert.equal(conflict.status, 409);
+    assert.equal(
+      (conflict.body as { error: { code: string } }).error.code,
+      "CONFLICT_ACTIVE_PROPOSAL",
+    );
+
+    // Seeker denied creating proposal
+    const forbidden = handleCreateProposal(store, SEEKER_1, "prop-key-0004", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-3",
+    });
+    assert.equal(forbidden.status, 403);
+
+    const events = store.listAuditEvents();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].eventType, "PROPOSAL_CREATED");
+    assert.deepEqual(verifyAuditChain(events), { valid: true, checkedCount: 1 });
+  });
+});
+
+describe("POST /api/proposals/[id]/decision — roles, dual approval, wali gate & cooling off", () => {
+  it("denies unauthorized roles and requires both ustadh and ustadhah approval", () => {
+    const store = createSeededStore({ verifiedWalis: true });
+    const created = handleCreateProposal(store, USTADH, "prop-dec-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    const proposalId = (asRecord(created.body).proposal as ProposalRecord).id;
+
+    // Seeker cannot self-approve pair
+    const denied = handleProposalDecision(
+      store,
+      SEEKER_1,
+      proposalId,
+      "dec-key-0001",
+      { action: "approve_ustadh" },
+    );
+    assert.equal(denied.status, 403);
+
+    // Ustadh approves alone -> still pending_pair
+    const step1 = handleProposalDecision(
+      store,
+      USTADH,
+      proposalId,
+      "dec-key-0002",
+      { action: "approve_ustadh" },
+    );
+    assert.equal(step1.status, 200);
+    assert.equal(
+      (asRecord(step1.body).proposal as ProposalRecord).status,
+      "pending_pair",
+    );
+
+    // Recipient cannot accept before ustadhah approves
+    const earlyAccept = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "dec-key-0003",
+      { action: "accept" },
+    );
+    assert.equal(earlyAccept.status, 409);
+    assert.equal(
+      (earlyAccept.body as { error: { code: string } }).error.code,
+      "MISSING_PAIR_SCHOLAR_APPROVAL",
+    );
+
+    // Ustadhah approves -> awaiting_response
+    const step2 = handleProposalDecision(
+      store,
+      USTADHAH,
+      proposalId,
+      "dec-key-0004",
+      { action: "approve_ustadhah" },
+    );
+    assert.equal(step2.status, 200);
+    assert.equal(
+      (asRecord(step2.body).proposal as ProposalRecord).status,
+      "awaiting_response",
+    );
+
+    // Cooling off requires future ISO timestamp
+    const badCool = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "dec-key-0005",
+      { action: "cooling_off" },
+    );
+    assert.equal(badCool.status, 400);
+    assert.equal(
+      (badCool.body as { error: { code: string } }).error.code,
+      "COOLING_OFF_REQUIRED",
+    );
+
+    // Recipient accepts with verified walis -> active + thread created
+    const accepted = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "dec-key-0006",
+      { action: "accept" },
+    );
+    assert.equal(accepted.status, 200);
+    assert.equal(
+      (asRecord(accepted.body).proposal as ProposalRecord).status,
+      "active",
+    );
+    assert.ok(asRecord(accepted.body).thread);
+
+    const events = store.listAuditEvents();
+    assert.equal(verifyAuditChain(events).valid, true);
+  });
+
+  it("blocks accepting when either seeker lacks a verified wali", () => {
+    const store = createSeededStore({ verifiedWalis: false });
+    const created = handleCreateProposal(store, USTADH, "prop-wali-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    const proposalId = (asRecord(created.body).proposal as ProposalRecord).id;
+
+    handleProposalDecision(store, USTADH, proposalId, "wali-dec-0001", {
+      action: "approve_ustadh",
+    });
+    handleProposalDecision(store, USTADHAH, proposalId, "wali-dec-0002", {
+      action: "approve_ustadhah",
+    });
+
+    const blocked = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "wali-dec-0003",
+      { action: "accept" },
+    );
+    assert.equal(blocked.status, 409);
+    assert.equal(
+      (blocked.body as { error: { code: string } }).error.code,
+      "MISSING_VERIFIED_WALI",
+    );
+  });
+});
+
+describe("POST /api/threads/[id]/messages — policy guard & audit wiring", () => {
+  it("handles allow, redact, and hold_for_review safely and blocks non-participants", () => {
+    const store = createSeededStore({ verifiedWalis: true });
+    const created = handleCreateProposal(store, USTADH, "msg-prop-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    const proposalId = (asRecord(created.body).proposal as ProposalRecord).id;
+    handleProposalDecision(store, USTADH, proposalId, "msg-dec-0001", {
+      action: "approve_ustadh",
+    });
+    handleProposalDecision(store, USTADHAH, proposalId, "msg-dec-0002", {
+      action: "approve_ustadhah",
+    });
+    const accepted = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "msg-dec-0003",
+      { action: "accept" },
+    );
+    const threadId = (asRecord(accepted.body).thread as { id: string }).id;
+
+    // Non-participant seeker denied
+    const denied = handleSendMessage(
+      store,
+      SEEKER_3,
+      threadId,
+      "msg-key-0000",
+      { body: "Assalamu alaikum" },
+    );
+    assert.equal(denied.status, 403);
+
+    // 1. allow
+    const allowed = handleSendMessage(
+      store,
+      SEEKER_1,
+      threadId,
+      "msg-key-0001",
+      { body: "Assalamu alaikum, we value family and kindness." },
+    );
+    const allowedBody = asRecord(allowed.body);
+    assert.equal(allowed.status, 201);
+    assert.equal(allowedBody.policyDecision, "allow");
+    assert.equal(
+      (allowedBody.message as SafeMessageProjection).moderationStatus,
+      "allowed",
+    );
+    assert.equal(
+      (allowedBody.message as SafeMessageProjection).visibleBody,
+      "Assalamu alaikum, we value family and kindness.",
+    );
+
+    // 2. redact — raw phone number must never be persisted or returned
+    const redacted = handleSendMessage(
+      store,
+      SEEKER_1,
+      threadId,
+      "msg-key-0002",
+      { body: "Reach my brother at +251 911 223 344." },
+    );
+    const redactedBody = asRecord(redacted.body);
+    assert.equal(redacted.status, 201);
+    assert.equal(redactedBody.policyDecision, "redact");
+    assert.equal(
+      (redactedBody.message as SafeMessageProjection).moderationStatus,
+      "redacted",
+    );
+    assert.equal(JSON.stringify(redacted.body).includes("223 344"), false);
+
+    // 3. hold_for_review — held, omitted from recipient projection, audit event appended
+    const held = handleSendMessage(
+      store,
+      SEEKER_2,
+      threadId,
+      "msg-key-0003",
+      { body: "t\u200B.\u200Bme/hidden_handle" },
+    );
+    const heldBody = asRecord(held.body);
+    assert.equal(held.status, 202);
+    assert.equal(heldBody.policyDecision, "hold_for_review");
+    assert.equal(heldBody.queuedForScholarReview, true);
+    assert.equal(
+      (heldBody.message as SafeMessageProjection).visibleBody,
+      null,
+    );
+    assert.ok(heldBody.auditEventHash);
+
+    const storedMessages = store.listMessagesForThread(threadId);
+    const heldStored = storedMessages[storedMessages.length - 1];
+    assert.equal(
+      toSafeMessageProjection(heldStored, "seeker").visibleBody,
+      null,
+    );
+    assert.equal(JSON.stringify(storedMessages).includes("223 344"), false);
+
+    const events = store.listAuditEvents();
+    assert.ok(events.some((e) => e.eventType === "MESSAGE_REDACTED"));
+    assert.ok(events.some((e) => e.eventType === "MESSAGE_HELD_FOR_REVIEW"));
+    assert.equal(verifyAuditChain(events).valid, true);
+  });
+});
