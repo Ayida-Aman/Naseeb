@@ -17,10 +17,12 @@ import {
   apiError,
   canCreateProposal,
   canDecideProposal,
+  canReadThread,
   canSendMessage,
   computePayloadFingerprint,
   toSafeMessageProjection,
   toSafeProposalProjection,
+  validateProfileOnboardingInput,
   type ActorContext,
   type ApiResponseBody,
   type CreateProposalRequest,
@@ -31,6 +33,7 @@ import {
   type ProposalDecisionRequest,
   type ProposalRecord,
   type ProposalStatus,
+  type SafeOwnProfileProjection,
   type SendMessageRequest,
   type ServiceResponse,
 } from "./contracts";
@@ -423,6 +426,10 @@ export interface SupabaseLikeClient {
     select(columns?: string): {
       eq(column: string, value: unknown): {
         maybeSingle(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
+        order?(
+          column: string,
+          opts?: { ascending?: boolean },
+        ): PromiseLike<SupabaseQueryResult<Record<string, unknown>[]>>;
       };
       in?(column: string, values: unknown[]): PromiseLike<SupabaseQueryResult<Record<string, unknown>[]>>;
       order?(
@@ -442,6 +449,14 @@ export interface SupabaseLikeClient {
         select(columns?: string): {
           single(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
         };
+      };
+    };
+    upsert?(
+      values: Record<string, unknown>,
+      opts?: { onConflict?: string },
+    ): {
+      select(columns?: string): {
+        single(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
       };
     };
   };
@@ -732,6 +747,302 @@ export class SupabaseNaseebStore {
     };
   }
 
+  async getThreadById(id: string): Promise<MatchThreadRecord | null> {
+    const { data, error } = await this.client
+      .from("match_threads")
+      .select("id, proposal_id, stage, status, cooling_off_until, created_at")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return {
+      id: String(data.id),
+      proposalId: String(data.proposal_id),
+      stage: Number(data.stage) as JourneyStage,
+      status: String(data.status) as NaseebStatus,
+      coolingOffUntil: data.cooling_off_until
+        ? String(data.cooling_off_until)
+        : null,
+      createdAt: String(data.created_at),
+    };
+  }
+
+  async listProposalsForActor(): Promise<ProposalRecord[]> {
+    const query = this.client
+      .from("v_proposal_safe")
+      .select(
+        "id, proposer_id, recipient_id, status, expires_at, pair_ustadh_approved, pair_ustadhah_approved, created_at",
+      );
+    if (!query.order) return [];
+    const { data, error } = await query
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error || !data) return [];
+    return data.map((row) => ({
+      id: String(row.id),
+      proposerId: String(row.proposer_id),
+      recipientId: String(row.recipient_id),
+      status: String(row.status) as ProposalStatus,
+      expiresAt: String(row.expires_at),
+      pairUstadhApproved: Boolean(row.pair_ustadh_approved),
+      pairUstadhahApproved: Boolean(row.pair_ustadhah_approved),
+      privateDeclineReason: null,
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  async listSafeMessagesForThread(
+    threadId: string,
+    viewerRole: ActorContext["role"],
+  ): Promise<
+    Array<{
+      id: string;
+      threadId: string;
+      senderId: string;
+      visibleBody: string | null;
+      moderationStatus: MessageRecord["moderationStatus"];
+      dailySeq: number;
+      createdAt: string;
+    }>
+  > {
+    const query = this.client
+      .from("v_messages_safe")
+      .select(
+        "id, thread_id, sender_id, visible_body, moderation_status, daily_seq, created_at",
+      )
+      .eq("thread_id", threadId);
+
+    if (!query.order) return [];
+    const { data, error } = await query.order("created_at", { ascending: true });
+    if (error || !data) return [];
+
+    const isReviewer =
+      viewerRole === "ustadh" ||
+      viewerRole === "ustadhah" ||
+      viewerRole === "board" ||
+      viewerRole === "admin";
+
+    return data.map((row) => {
+      const modStatus = String(
+        row.moderation_status,
+      ) as MessageRecord["moderationStatus"];
+      return {
+        id: String(row.id),
+        threadId: String(row.thread_id),
+        senderId: String(row.sender_id),
+        visibleBody:
+          modStatus === "allowed" || isReviewer
+            ? row.visible_body == null
+              ? null
+              : String(row.visible_body)
+            : null,
+        moderationStatus: modStatus,
+        dailySeq: Number(row.daily_seq),
+        createdAt: String(row.created_at),
+      };
+    });
+  }
+
+  async upsertOwnOnboardingProfile(
+    actorId: string,
+    input: { displayAlias?: string; waliId?: string | null; hasWaliField: boolean },
+  ): Promise<
+    | { ok: true; profile: ProfileRecord }
+    | { ok: false; status: number; code: ReturnType<typeof mapPostgresErrorCode>["code"]; message: string }
+  > {
+    const existing = await this.getProfile(actorId);
+    if (!existing) {
+      const profilesTable = this.client.from("profiles");
+      if (!profilesTable.upsert) {
+        return {
+          ok: false,
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Profile upsert is not available.",
+        };
+      }
+      const { data, error } = await profilesTable
+        .upsert(
+          {
+            id: actorId,
+            role: "seeker",
+            display_alias: input.displayAlias ?? "New Seeker",
+            verification_status: "unverified",
+            photo_approved: false,
+            wali_id: input.hasWaliField ? (input.waliId ?? null) : null,
+          },
+          { onConflict: "id" },
+        )
+        .select("id, role, display_alias, verification_status, wali_id")
+        .single();
+
+      if (error || !data) {
+        const mapped = mapPostgresErrorCode(error?.code);
+        return {
+          ok: false,
+          status: mapped.status,
+          code: mapped.code,
+          message: error?.message ?? "Failed to create profile.",
+        };
+      }
+      return {
+        ok: true,
+        profile: {
+          id: String(data.id),
+          role: String(data.role) as ProfileRecord["role"],
+          displayAlias: String(data.display_alias),
+          verificationStatus: String(
+            data.verification_status,
+          ) as ProfileRecord["verificationStatus"],
+          waliId: data.wali_id ? String(data.wali_id) : null,
+        },
+      };
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (input.displayAlias !== undefined) patch.display_alias = input.displayAlias;
+    if (input.hasWaliField) patch.wali_id = input.waliId ?? null;
+
+    if (Object.keys(patch).length === 0) {
+      return { ok: true, profile: existing };
+    }
+
+    const { data, error } = await this.client
+      .from("profiles")
+      .update(patch)
+      .eq("id", actorId)
+      .select("id, role, display_alias, verification_status, wali_id")
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to update profile.",
+      };
+    }
+
+    return {
+      ok: true,
+      profile: {
+        id: String(data.id),
+        role: String(data.role) as ProfileRecord["role"],
+        displayAlias: String(data.display_alias),
+        verificationStatus: String(
+          data.verification_status,
+        ) as ProfileRecord["verificationStatus"],
+        waliId: data.wali_id ? String(data.wali_id) : null,
+      },
+    };
+  }
+
+  async updateProposal(
+    id: string,
+    patch: Partial<{
+      status: ProposalStatus;
+      pairUstadhApproved: boolean;
+      pairUstadhahApproved: boolean;
+      privateDeclineReason: string | null;
+    }>,
+  ): Promise<
+    | { ok: true; proposal: ProposalRecord }
+    | { ok: false; status: number; code: ReturnType<typeof mapPostgresErrorCode>["code"]; message: string }
+  > {
+    const row: Record<string, unknown> = {};
+    if (patch.status !== undefined) row.status = patch.status;
+    if (patch.pairUstadhApproved !== undefined)
+      row.pair_ustadh_approved = patch.pairUstadhApproved;
+    if (patch.pairUstadhahApproved !== undefined)
+      row.pair_ustadhah_approved = patch.pairUstadhahApproved;
+    if ("privateDeclineReason" in patch)
+      row.private_decline_reason = patch.privateDeclineReason ?? null;
+
+    const { data, error } = await this.client
+      .from("proposals")
+      .update(row)
+      .eq("id", id)
+      .select(
+        "id, proposer_id, recipient_id, status, expires_at, pair_ustadh_approved, pair_ustadhah_approved, created_at",
+      )
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to update proposal.",
+      };
+    }
+
+    return {
+      ok: true,
+      proposal: {
+        id: String(data.id),
+        proposerId: String(data.proposer_id),
+        recipientId: String(data.recipient_id),
+        status: String(data.status) as ProposalStatus,
+        expiresAt: String(data.expires_at),
+        pairUstadhApproved: Boolean(data.pair_ustadh_approved),
+        pairUstadhahApproved: Boolean(data.pair_ustadhah_approved),
+        privateDeclineReason: null,
+        createdAt: String(data.created_at),
+      },
+    };
+  }
+
+  async updateThread(
+    id: string,
+    patch: Partial<{
+      stage: JourneyStage;
+      status: NaseebStatus;
+      coolingOffUntil: string | null;
+    }>,
+  ): Promise<
+    | { ok: true; thread: MatchThreadRecord }
+    | { ok: false; status: number; code: ReturnType<typeof mapPostgresErrorCode>["code"]; message: string }
+  > {
+    const row: Record<string, unknown> = {};
+    if (patch.stage !== undefined) row.stage = patch.stage;
+    if (patch.status !== undefined) row.status = patch.status;
+    if ("coolingOffUntil" in patch)
+      row.cooling_off_until = patch.coolingOffUntil ?? null;
+
+    const { data, error } = await this.client
+      .from("match_threads")
+      .update(row)
+      .eq("id", id)
+      .select("id, proposal_id, stage, status, cooling_off_until, created_at")
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to update thread.",
+      };
+    }
+
+    return {
+      ok: true,
+      thread: {
+        id: String(data.id),
+        proposalId: String(data.proposal_id),
+        stage: Number(data.stage) as JourneyStage,
+        status: String(data.status) as NaseebStatus,
+        coolingOffUntil: data.cooling_off_until
+          ? String(data.cooling_off_until)
+          : null,
+        createdAt: String(data.created_at),
+      },
+    };
+  }
+
   async appendAuditEvent(input: {
     actorId: string | null;
     actorRole: AuditActorRole;
@@ -873,6 +1184,164 @@ export function selectStoreMode(
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function resolvePersistenceMode(
+  actorSource: "supabase" | "dev-header",
+  env: NodeJS.ProcessEnv = process.env,
+): "supabase" | "memory-demo" {
+  if (actorSource === "supabase" && selectStoreMode(env) === "supabase") {
+    return "supabase";
+  }
+  return "memory-demo";
+}
+
+function toSafeOwnProfile(
+  store: NaseebStore,
+  profile: ProfileRecord,
+): SafeOwnProfileProjection {
+  const wali = profile.waliId ? store.getProfile(profile.waliId) : null;
+  const hasVerifiedWali =
+    wali?.role === "wali" && wali.verificationStatus === "verified";
+  return {
+    id: profile.id,
+    role: profile.role,
+    displayAlias: profile.displayAlias,
+    verificationStatus: profile.verificationStatus,
+    waliId: profile.waliId,
+    hasVerifiedWali,
+    gatedStatus: hasVerifiedWali
+      ? NASEEB_STATUS.PENDING_PAIR_APPROVAL
+      : NASEEB_STATUS.LOCKED_NO_WALI,
+  };
+}
+
+export function handleGetOwnProfile(
+  store: NaseebStore,
+  actor: ActorContext,
+): ServiceResponse {
+  const existing = store.getProfile(actor.id);
+  if (!existing) {
+    return apiError(404, "NOT_FOUND", "Profile not found.");
+  }
+
+  return {
+    status: 200,
+    body: {
+      profile: toSafeOwnProfile(store, existing),
+    },
+  };
+}
+
+export function handleUpsertOwnProfile(
+  store: NaseebStore,
+  actor: ActorContext,
+  idempotencyKey: string,
+  rawBody: unknown,
+): ServiceResponse {
+  const scope = `PROFILE:/api/profile:${actor.id}`;
+  const fingerprint = computePayloadFingerprint(rawBody);
+  const cached = checkIdempotency(store, scope, idempotencyKey, fingerprint);
+  if (cached) return cached;
+
+  const parsed = validateProfileOnboardingInput(actor.id, rawBody);
+  if (!parsed.ok) {
+    return rememberResponse(store, scope, idempotencyKey, fingerprint, parsed.response);
+  }
+
+  if (parsed.hasWaliField && parsed.waliId) {
+    const waliProfile = store.getProfile(parsed.waliId);
+    if (!waliProfile || waliProfile.role !== "wali") {
+      return rememberResponse(
+        store,
+        scope,
+        idempotencyKey,
+        fingerprint,
+        apiError(
+          400,
+          "BAD_REQUEST",
+          "Referenced waliId must belong to an existing wali profile.",
+        ),
+      );
+    }
+  }
+
+  const existing = store.getProfile(actor.id);
+  const updated: ProfileRecord = existing
+    ? {
+        ...existing,
+        displayAlias: parsed.displayAlias ?? existing.displayAlias,
+        waliId: parsed.hasWaliField ? (parsed.waliId ?? null) : existing.waliId,
+      }
+    : {
+        id: actor.id,
+        role: "seeker",
+        displayAlias: parsed.displayAlias ?? "New Seeker",
+        verificationStatus: "unverified",
+        waliId: parsed.hasWaliField ? (parsed.waliId ?? null) : null,
+      };
+
+  if (store instanceof InMemoryNaseebStore) {
+    store.seedProfile(updated);
+  }
+
+  const auditEvent = store.appendAuditEvent({
+    actorId: actor.id,
+    actorRole: actor.role,
+    eventType: "PROFILE_ONBOARDING_UPDATED",
+    entityId: updated.id,
+    reasonCode: parsed.hasWaliField ? "WALI_LINK_UPDATED" : "ALIAS_UPDATED",
+    metadata: {
+      hasWaliId: updated.waliId !== null,
+    },
+    createdAt: store.now().toISOString(),
+  });
+
+  return rememberResponse(store, scope, idempotencyKey, fingerprint, {
+    status: existing ? 200 : 201,
+    body: {
+      profile: toSafeOwnProfile(store, updated),
+      auditEventHash: auditEvent.eventHash,
+    },
+  });
+}
+
+export function handleReadThread(
+  store: NaseebStore,
+  actor: ActorContext,
+  threadId: string,
+): ServiceResponse {
+  const thread = store.getThreadById(threadId);
+  if (!thread) {
+    return apiError(404, "NOT_FOUND", "Match thread not found.");
+  }
+
+  const proposal = store.getProposalById(thread.proposalId);
+  if (!proposal) {
+    return apiError(404, "NOT_FOUND", "Associated proposal not found.");
+  }
+
+  const isLinkedWali = store.isLinkedWaliForProposal(actor.id, proposal);
+  if (!canReadThread(actor, proposal, isLinkedWali)) {
+    return apiError(
+      403,
+      "FORBIDDEN",
+      "Your role is not authorized to view this thread.",
+    );
+  }
+
+  const messages = store
+    .listMessagesForThread(thread.id)
+    .map((m) => toSafeMessageProjection(m, actor.role));
+
+  return {
+    status: 200,
+    body: {
+      proposal: toSafeProposalProjection(proposal),
+      thread,
+      messages,
+    },
+  };
 }
 
 export function getDefaultStore(): NaseebStore {

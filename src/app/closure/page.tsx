@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { AuthGateCard } from "@/components/AuthGateCard";
 import { DemoFailureDrawer } from "@/components/DemoFailureDrawer";
 import { JourneyRail } from "@/components/JourneyRail";
 import { StageReveal } from "@/components/StageReveal";
@@ -150,6 +151,7 @@ export default function ClosurePage() {
 
       <section style={{ paddingBottom: 72 }}>
         <StageReveal>
+          <AuthGateCard onAuthChange={loadState} />
           <div className="workspace-grid">
             <div className="workspace-card">
               <h2 className="workspace-card__title">Pause &amp; closure controls</h2>

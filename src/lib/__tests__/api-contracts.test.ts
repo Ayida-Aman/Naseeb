@@ -6,6 +6,7 @@ import {
   resolveActorContext,
   resolveActorFromHeaders,
   toSafeMessageProjection,
+  validateProfileOnboardingInput,
   type ActorContext,
   type ProposalRecord,
   type SafeMessageProjection,
@@ -16,8 +17,11 @@ import {
   getSupabaseServerReadiness,
   handleCreateProposal,
   handleProposalDecision,
+  handleReadThread,
   handleSendMessage,
+  handleUpsertOwnProfile,
   mapPostgresErrorCode,
+  resolvePersistenceMode,
   resolveServerSupabaseSecretKey,
   selectStoreMode,
   type SupabaseLikeClient,
@@ -766,5 +770,123 @@ describe("Chunk 5 — Supabase adapter & session-first auth resolution", () => {
       assert.equal(redMsg.message.moderationStatus, "redacted");
       assert.equal(String(insertedMsgs[0].body).includes("223 344"), false);
     }
+  });
+});
+
+describe("Chunk 7 — onboarding guardrails, safe thread reads & persistence mode", () => {
+  it("blocks privilege self-escalation and self-wali linking during onboarding", () => {
+    const escRole = validateProfileOnboardingInput("seeker-1", {
+      displayAlias: "Valid Alias",
+      role: "admin",
+    });
+    assert.equal(escRole.ok, false);
+    if (!escRole.ok) {
+      assert.equal(escRole.response.status, 403);
+    }
+
+    const escVerify = validateProfileOnboardingInput("seeker-1", {
+      verificationStatus: "verified",
+    });
+    assert.equal(escVerify.ok, false);
+    if (!escVerify.ok) {
+      assert.equal(escVerify.response.status, 403);
+    }
+
+    const selfWali = validateProfileOnboardingInput("seeker-1", {
+      waliId: "seeker-1",
+    });
+    assert.equal(selfWali.ok, false);
+    if (!selfWali.ok) {
+      assert.equal(selfWali.response.status, 400);
+    }
+
+    const store = createSeededStore({ verifiedWalis: false });
+    const saved = handleUpsertOwnProfile(store, SEEKER_1, "onboard-key-001", {
+      displayAlias: "Seeker Updated",
+      waliId: "wali-1",
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(
+      (asRecord(saved.body).profile as { gatedStatus: string }).gatedStatus,
+      "LOCKED_NO_WALI",
+    );
+  });
+
+  it("enforces safe thread read authorization and hides held bodies from counterparties", () => {
+    const store = createSeededStore({ verifiedWalis: true });
+    const created = handleCreateProposal(store, USTADH, "read-prop-0001", {
+      proposerId: "seeker-1",
+      recipientId: "seeker-2",
+    });
+    const proposalId = (asRecord(created.body).proposal as ProposalRecord).id;
+    handleProposalDecision(store, USTADH, proposalId, "read-dec-0001", {
+      action: "approve_ustadh",
+    });
+    handleProposalDecision(store, USTADHAH, proposalId, "read-dec-0002", {
+      action: "approve_ustadhah",
+    });
+    const accepted = handleProposalDecision(
+      store,
+      SEEKER_2,
+      proposalId,
+      "read-dec-0003",
+      { action: "accept" },
+    );
+    const threadId = (asRecord(accepted.body).thread as { id: string }).id;
+
+    handleSendMessage(store, SEEKER_1, threadId, "read-msg-0001", {
+      body: "Assalamu alaikum, kind greetings.",
+    });
+    handleSendMessage(store, SEEKER_1, threadId, "read-msg-0002", {
+      body: "t\u200B.\u200Bme/hidden_link",
+    });
+
+    // Unrelated seeker denied
+    const denied = handleReadThread(store, SEEKER_3, threadId);
+    assert.equal(denied.status, 403);
+
+    // Counterparty sees allowed body, NOT held body
+    const recipientRead = handleReadThread(store, SEEKER_2, threadId);
+    assert.equal(recipientRead.status, 200);
+    const recipientMsgs = asRecord(recipientRead.body)
+      .messages as SafeMessageProjection[];
+    assert.equal(
+      recipientMsgs.find((m) => m.moderationStatus === "allowed")?.visibleBody,
+      "Assalamu alaikum, kind greetings.",
+    );
+    assert.equal(
+      recipientMsgs.find((m) => m.moderationStatus === "held_for_review")
+        ?.visibleBody,
+      null,
+    );
+
+    // Scholar can inspect held message projection
+    const scholarRead = handleReadThread(store, USTADH, threadId);
+    assert.equal(scholarRead.status, 200);
+    const scholarMsgs = asRecord(scholarRead.body)
+      .messages as SafeMessageProjection[];
+    assert.ok(
+      scholarMsgs.find((m) => m.moderationStatus === "held_for_review")
+        ?.visibleBody !== null,
+    );
+  });
+
+  it("routes authenticated Supabase sessions to supabase mode and dev headers to memory-demo", () => {
+    const envWithSecret = {
+      NODE_ENV: "test",
+      NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+      SUPABASE_SECRET_KEY: "sb_secret_placeholder",
+    } as NodeJS.ProcessEnv;
+
+    assert.equal(resolvePersistenceMode("supabase", envWithSecret), "supabase");
+    assert.equal(
+      resolvePersistenceMode("dev-header", envWithSecret),
+      "memory-demo",
+    );
+    assert.equal(
+      resolvePersistenceMode("supabase", { NODE_ENV: "test" } as NodeJS.ProcessEnv),
+      "memory-demo",
+    );
   });
 });

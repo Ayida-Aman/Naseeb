@@ -2,10 +2,21 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { AuthGateCard } from "@/components/AuthGateCard";
 import { DemoFailureDrawer } from "@/components/DemoFailureDrawer";
 import { JourneyRail } from "@/components/JourneyRail";
 import { StageReveal } from "@/components/StageReveal";
 import { NASEEB_STATUS } from "@/lib/states";
+
+interface OwnProfile {
+  id: string;
+  role: string;
+  displayAlias: string;
+  verificationStatus: string;
+  waliId: string | null;
+  hasVerifiedWali: boolean;
+  gatedStatus: string;
+}
 
 interface SafeProposal {
   id: string;
@@ -41,76 +52,148 @@ export default function SeekerPage() {
   const [proposal, setProposal] = useState<SafeProposal | null>(null);
   const [thread, setThread] = useState<ThreadRow | null>(null);
   const [messages, setMessages] = useState<SafeMessage[]>([]);
+  const [profile, setProfile] = useState<OwnProfile | null>(null);
+  const [aliasInput, setAliasInput] = useState("");
+  const [waliInput, setWaliInput] = useState("");
+  const [persistence, setPersistence] = useState<string>("loading");
   const [draft, setDraft] = useState("");
   const [declineNote, setDeclineNote] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadState = useCallback(async () => {
-    const res = await fetch("/api/proposals", {
-      headers: {
-        "x-naseeb-actor-id": "seeker-2",
-        "x-naseeb-actor-role": "seeker",
-      },
-      cache: "no-store",
-    });
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      proposals: SafeProposal[];
-      threads: ThreadRow[];
-      messages: SafeMessage[];
-    };
-    const latestProposal = data.proposals[data.proposals.length - 1] ?? null;
-    setProposal(latestProposal);
-    const latestThread = latestProposal
-      ? (data.threads.find((t) => t.proposalId === latestProposal.id) ?? null)
-      : null;
-    setThread(latestThread);
-    setMessages(
-      latestThread
-        ? data.messages.filter((m) => m.threadId === latestThread.id)
-        : [],
-    );
+    const [propRes, profRes] = await Promise.all([
+      fetch("/api/proposals", {
+        headers: {
+          "x-naseeb-actor-id": "seeker-2",
+          "x-naseeb-actor-role": "seeker",
+        },
+        cache: "no-store",
+      }),
+      fetch("/api/profile", {
+        headers: {
+          "x-naseeb-actor-id": "seeker-2",
+          "x-naseeb-actor-role": "seeker",
+        },
+        cache: "no-store",
+      }),
+    ]);
+
+    if (propRes.ok) {
+      const data = (await propRes.json()) as {
+        persistence?: string;
+        proposals: SafeProposal[];
+        threads: ThreadRow[];
+        messages: SafeMessage[];
+      };
+      setPersistence(data.persistence ?? "non-persistent-demo");
+      const latestProposal = data.proposals[data.proposals.length - 1] ?? null;
+      setProposal(latestProposal);
+      const latestThread = latestProposal
+        ? (data.threads.find((t) => t.proposalId === latestProposal.id) ?? null)
+        : null;
+      setThread(latestThread);
+      setMessages(
+        latestThread
+          ? data.messages.filter((m) => m.threadId === latestThread.id)
+          : [],
+      );
+    }
+
+    if (profRes.ok) {
+      const pData = (await profRes.json()) as { profile: OwnProfile };
+      setProfile(pData.profile);
+      setAliasInput(pData.profile.displayAlias);
+      setWaliInput(pData.profile.waliId ?? "");
+    }
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/proposals", {
-      headers: {
-        "x-naseeb-actor-id": "seeker-2",
-        "x-naseeb-actor-role": "seeker",
-      },
-      cache: "no-store",
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
+    Promise.all([
+      fetch("/api/proposals", {
+        headers: {
+          "x-naseeb-actor-id": "seeker-2",
+          "x-naseeb-actor-role": "seeker",
+        },
+        cache: "no-store",
+      }).then((res) => (res.ok ? res.json() : null)),
+      fetch("/api/profile", {
+        headers: {
+          "x-naseeb-actor-id": "seeker-2",
+          "x-naseeb-actor-role": "seeker",
+        },
+        cache: "no-store",
+      }).then((res) => (res.ok ? res.json() : null)),
+    ])
+      .then(([data, pData]) => {
+        if (!active) return;
+        if (data) {
+          const typed = data as {
+            persistence?: string;
             proposals: SafeProposal[];
             threads: ThreadRow[];
             messages: SafeMessage[];
-          } | null,
-        ) => {
-          if (!active || !data) return;
-          const latestProposal = data.proposals[data.proposals.length - 1] ?? null;
+          };
+          setPersistence(typed.persistence ?? "non-persistent-demo");
+          const latestProposal =
+            typed.proposals[typed.proposals.length - 1] ?? null;
           setProposal(latestProposal);
           const latestThread = latestProposal
-            ? (data.threads.find((t) => t.proposalId === latestProposal.id) ?? null)
+            ? (typed.threads.find((t) => t.proposalId === latestProposal.id) ??
+              null)
             : null;
           setThread(latestThread);
           setMessages(
             latestThread
-              ? data.messages.filter((m) => m.threadId === latestThread.id)
+              ? typed.messages.filter((m) => m.threadId === latestThread.id)
               : [],
           );
-        },
-      )
+        }
+        if (pData) {
+          const typedP = pData as { profile: OwnProfile };
+          setProfile(typedP.profile);
+          setAliasInput(typedP.profile.displayAlias);
+          setWaliInput(typedP.profile.waliId ?? "");
+        }
+      })
       .catch(() => {});
 
     return () => {
       active = false;
     };
   }, []);
+
+  async function saveOnboarding() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": makeKey("seeker-profile"),
+          "x-naseeb-actor-id": "seeker-2",
+          "x-naseeb-actor-role": "seeker",
+        },
+        body: JSON.stringify({
+          displayAlias: aliasInput,
+          waliId: waliInput.trim() ? waliInput.trim() : null,
+        }),
+      });
+      const json = (await res.json()) as {
+        profile?: OwnProfile;
+        error?: { code: string; message: string };
+      };
+      setFeedback(
+        res.ok
+          ? `Profile saved (gated status: ${json.profile?.gatedStatus ?? NASEEB_STATUS.LOCKED_NO_WALI}).`
+          : `${res.status} ${json.error?.code ?? "ERROR"}: ${json.error?.message ?? "Update failed."}`,
+      );
+      await loadState();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function decide(action: "accept" | "decline") {
     if (!proposal) return;
@@ -201,6 +284,90 @@ export default function SeekerPage() {
 
       <section style={{ paddingBottom: 72 }}>
         <StageReveal>
+          <AuthGateCard onAuthChange={loadState} />
+
+          <div
+            className="workspace-card"
+            style={{ marginBottom: 20 }}
+            aria-label="Seeker onboarding and wali link"
+          >
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <h2 className="workspace-card__title" style={{ marginBottom: 0 }}>
+                Onboarding &amp; wali link
+              </h2>
+              <span className="status-chip">
+                {profile?.gatedStatus ?? NASEEB_STATUS.LOCKED_NO_WALI}
+              </span>
+            </div>
+            <p className="workspace-card__copy">
+              Store mode:{" "}
+              <strong>
+                {persistence === "supabase"
+                  ? "Supabase Postgres"
+                  : "Non-persistent demo"}
+              </strong>
+              . Role and verification status are scholar-governed and cannot be
+              changed from this form.
+            </p>
+            <div
+              style={{
+                marginTop: 14,
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 10,
+                alignItems: "center",
+              }}
+            >
+              <input
+                type="text"
+                value={aliasInput}
+                onChange={(e) => setAliasInput(e.target.value)}
+                placeholder="Display alias"
+                aria-label="Display alias"
+                style={{
+                  flex: "1 1 200px",
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  border: "1px solid var(--border-strong)",
+                  fontFamily: "var(--font-sans)",
+                  fontSize: 14,
+                }}
+              />
+              <input
+                type="text"
+                value={waliInput}
+                onChange={(e) => setWaliInput(e.target.value)}
+                placeholder="Wali profile ID (e.g. wali-2)"
+                aria-label="Wali profile ID"
+                style={{
+                  flex: "1 1 220px",
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  border: "1px solid var(--border-strong)",
+                  fontFamily: "var(--font-sans)",
+                  fontSize: 14,
+                }}
+              />
+              <button
+                type="button"
+                className="cta cta--sm"
+                disabled={busy}
+                onClick={saveOnboarding}
+              >
+                Save onboarding
+              </button>
+            </div>
+          </div>
+
           <div className="workspace-grid">
             <div className="workspace-card">
               <h2 className="workspace-card__title">Active proposal &amp; guided talk</h2>

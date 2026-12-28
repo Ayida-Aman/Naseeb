@@ -125,6 +125,26 @@ export interface SafeProposalProjection {
   createdAt: string;
 }
 
+export interface ProfileOnboardingRequest {
+  displayAlias?: string;
+  waliId?: string | null;
+  prepPledgeAccepted?: boolean;
+  // Forbidden privilege fields — accepted in type solely so handlers reject them with 403.
+  role?: unknown;
+  verificationStatus?: unknown;
+  photoApproved?: unknown;
+}
+
+export interface SafeOwnProfileProjection {
+  id: string;
+  role: ActorRole;
+  displayAlias: string;
+  verificationStatus: ProfileRecord["verificationStatus"];
+  waliId: string | null;
+  hasVerifiedWali: boolean;
+  gatedStatus: "LOCKED_NO_WALI" | "PENDING_PAIR_APPROVAL";
+}
+
 export interface CreateProposalRequest {
   proposerId: string;
   recipientId: string;
@@ -337,6 +357,122 @@ export function canDecideProposal(
         (actor.role === "wali" && isLinkedWali)
       );
   }
+}
+
+export function canReadThread(
+  actor: ActorContext,
+  proposal: ProposalRecord,
+  isLinkedWali: boolean,
+): boolean {
+  if (
+    actor.role === "ustadh" ||
+    actor.role === "ustadhah" ||
+    actor.role === "board" ||
+    actor.role === "admin"
+  ) {
+    return true;
+  }
+
+  if (actor.role === "seeker") {
+    return (
+      actor.id === proposal.proposerId || actor.id === proposal.recipientId
+    );
+  }
+
+  if (actor.role === "wali") {
+    return isLinkedWali;
+  }
+
+  return false;
+}
+
+export function validateProfileOnboardingInput(
+  actorId: string,
+  rawBody: unknown,
+):
+  | {
+      ok: true;
+      displayAlias?: string;
+      waliId?: string | null;
+      hasWaliField: boolean;
+    }
+  | { ok: false; response: ServiceResponse<ApiErrorBody> } {
+  if (typeof rawBody !== "object" || rawBody === null || Array.isArray(rawBody)) {
+    return {
+      ok: false,
+      response: apiError(400, "BAD_REQUEST", "Request body must be a JSON object."),
+    };
+  }
+
+  const body = rawBody as Record<string, unknown>;
+
+  // Hard guard: clients may NEVER self-assign role, verification_status, or photo_approved.
+  if (
+    "role" in body ||
+    "verificationStatus" in body ||
+    "verification_status" in body ||
+    "photoApproved" in body ||
+    "photo_approved" in body
+  ) {
+    return {
+      ok: false,
+      response: apiError(
+        403,
+        "FORBIDDEN",
+        "Role, verification status, and photo approval are scholar/server-governed and cannot be modified by clients.",
+      ),
+    };
+  }
+
+  let displayAlias: string | undefined;
+  if ("displayAlias" in body) {
+    if (typeof body.displayAlias !== "string") {
+      return {
+        ok: false,
+        response: apiError(400, "BAD_REQUEST", "displayAlias must be a string."),
+      };
+    }
+    const trimmed = body.displayAlias.trim();
+    if (trimmed.length < 2 || trimmed.length > 64) {
+      return {
+        ok: false,
+        response: apiError(
+          400,
+          "BAD_REQUEST",
+          "displayAlias must be between 2 and 64 characters.",
+        ),
+      };
+    }
+    displayAlias = trimmed;
+  }
+
+  const hasWaliField = "waliId" in body;
+  let waliId: string | null | undefined;
+  if (hasWaliField) {
+    if (body.waliId === null || body.waliId === "") {
+      waliId = null;
+    } else if (typeof body.waliId === "string") {
+      const trimmedWali = body.waliId.trim();
+      if (trimmedWali === actorId) {
+        return {
+          ok: false,
+          response: apiError(
+            400,
+            "BAD_REQUEST",
+            "You cannot link yourself as your own wali.",
+          ),
+        };
+      }
+      waliId = trimmedWali;
+    } else {
+      return {
+        ok: false,
+        response: apiError(400, "BAD_REQUEST", "waliId must be a string or null."),
+      };
+    }
+  }
+
+  return { ok: true, displayAlias, waliId, hasWaliField };
 }
 
 export function canSendMessage(
