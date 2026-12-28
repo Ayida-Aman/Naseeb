@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   GENESIS_HASH,
   buildAuditEvent,
+  verifyAuditChain,
   type AuditActorRole,
   type AuditEventRecord,
 } from "../audit";
@@ -9,8 +10,9 @@ import { evaluateMessagePolicy } from "../policy-guard";
 import {
   canTransitionStage,
   canTransitionStatus,
+  type JourneyStage,
 } from "../state-machine";
-import { NASEEB_STATUS } from "../states";
+import { NASEEB_STATUS, type NaseebStatus } from "../states";
 import {
   apiError,
   canCreateProposal,
@@ -40,6 +42,16 @@ const ACTIVE_PROPOSAL_STATUSES = new Set<ProposalStatus>([
 ]);
 
 const PROPOSAL_TTL_MS = 72 * 60 * 60 * 1000;
+
+export const DEMO_ACTOR_IDS = {
+  wali1: "wali-1",
+  wali2: "wali-2",
+  seeker1: "seeker-1",
+  seeker2: "seeker-2",
+  seeker3: "seeker-3",
+  ustadh1: "ustadh-1",
+  ustadhah1: "ustadhah-1",
+} as const;
 
 export interface IdempotencyRecord {
   scope: string;
@@ -88,6 +100,7 @@ export interface NaseebStore {
   saveIdempotencyRecord(record: IdempotencyRecord): void;
 
   getProposalById(id: string): ProposalRecord | null;
+  listProposals(): ProposalRecord[];
   findActiveProposalConflict(
     proposerId: string,
     recipientId: string,
@@ -102,6 +115,7 @@ export interface NaseebStore {
 
   getThreadById(id: string): MatchThreadRecord | null;
   getThreadByProposalId(proposalId: string): MatchThreadRecord | null;
+  listThreads(): MatchThreadRecord[];
   createThread(input: {
     proposalId: string;
     stage: MatchThreadRecord["stage"];
@@ -199,6 +213,10 @@ export class InMemoryNaseebStore implements NaseebStore {
     return proposal ? { ...proposal } : null;
   }
 
+  listProposals(): ProposalRecord[] {
+    return Array.from(this.proposals.values()).map((p) => ({ ...p }));
+  }
+
   findActiveProposalConflict(
     proposerId: string,
     recipientId: string,
@@ -261,6 +279,10 @@ export class InMemoryNaseebStore implements NaseebStore {
     const threadId = this.threadsByProposal.get(proposalId);
     if (!threadId) return null;
     return this.getThreadById(threadId);
+  }
+
+  listThreads(): MatchThreadRecord[] {
+    return Array.from(this.threads.values()).map((t) => ({ ...t }));
   }
 
   createThread(input: {
@@ -361,11 +383,488 @@ export class InMemoryNaseebStore implements NaseebStore {
   }
 }
 
-// Default process-local adapter used until Supabase persistence adapter is plugged in.
+// Minimal typed surface over SupabaseClient queries so unit tests can mock it cleanly.
+export interface SupabaseQueryResult<T> {
+  data: T | null;
+  error: { code?: string; message: string } | null;
+}
+
+export interface SupabaseLikeClient {
+  from(table: string): {
+    select(columns?: string): {
+      eq(column: string, value: unknown): {
+        maybeSingle(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
+      };
+      in?(column: string, values: unknown[]): PromiseLike<SupabaseQueryResult<Record<string, unknown>[]>>;
+      order?(
+        column: string,
+        opts?: { ascending?: boolean },
+      ): {
+        limit(count: number): PromiseLike<SupabaseQueryResult<Record<string, unknown>[]>>;
+      };
+    };
+    insert(values: Record<string, unknown>): {
+      select(columns?: string): {
+        single(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
+      };
+    };
+    update(values: Record<string, unknown>): {
+      eq(column: string, value: unknown): {
+        select(columns?: string): {
+          single(): PromiseLike<SupabaseQueryResult<Record<string, unknown>>>;
+        };
+      };
+    };
+  };
+}
+
+/**
+ * Translates Postgres error codes from `0001_core_schema.sql` constraints/triggers
+ * into canonical API error codes.
+ */
+export function mapPostgresErrorCode(pgCode?: string): {
+  status: number;
+  code:
+    | "CONFLICT_ACTIVE_PROPOSAL"
+    | "MISSING_VERIFIED_WALI"
+    | "FORBIDDEN"
+    | "INTERNAL_ERROR";
+} {
+  if (pgCode === "23505") {
+    return { status: 409, code: "CONFLICT_ACTIVE_PROPOSAL" };
+  }
+  if (pgCode === "23514") {
+    return { status: 409, code: "MISSING_VERIFIED_WALI" };
+  }
+  if (pgCode === "42501") {
+    return { status: 403, code: "FORBIDDEN" };
+  }
+  return { status: 500, code: "INTERNAL_ERROR" };
+}
+
+/**
+ * Server-side Supabase Postgres adapter matching the Chunk 2 schema (`0001_core_schema.sql`).
+ * Note: `audit_events` writes should use the server-only service-role client.
+ */
+export class SupabaseNaseebStore {
+  constructor(
+    private readonly client: SupabaseLikeClient,
+    private readonly serviceClient: SupabaseLikeClient | null = null,
+    private readonly genesisPrevHash: string = GENESIS_HASH,
+  ) {}
+
+  async getProfile(id: string): Promise<ProfileRecord | null> {
+    const { data, error } = await this.client
+      .from("profiles")
+      .select("id, role, display_alias, verification_status, wali_id")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return {
+      id: String(data.id),
+      role: String(data.role) as ProfileRecord["role"],
+      displayAlias: String(data.display_alias),
+      verificationStatus: String(
+        data.verification_status,
+      ) as ProfileRecord["verificationStatus"],
+      waliId: data.wali_id ? String(data.wali_id) : null,
+    };
+  }
+
+  async hasVerifiedWaliBothParties(
+    proposerId: string,
+    recipientId: string,
+  ): Promise<boolean> {
+    const [proposer, recipient] = await Promise.all([
+      this.getProfile(proposerId),
+      this.getProfile(recipientId),
+    ]);
+    if (!proposer?.waliId || !recipient?.waliId) return false;
+
+    const [pWali, rWali] = await Promise.all([
+      this.getProfile(proposer.waliId),
+      this.getProfile(recipient.waliId),
+    ]);
+
+    return (
+      pWali?.role === "wali" &&
+      pWali.verificationStatus === "verified" &&
+      rWali?.role === "wali" &&
+      rWali.verificationStatus === "verified"
+    );
+  }
+
+  async createProposal(input: {
+    proposerId: string;
+    recipientId: string;
+    expiresAt: string;
+  }): Promise<{ ok: true; proposal: ProposalRecord } | { ok: false; status: number; code: ReturnType<typeof mapPostgresErrorCode>["code"]; message: string }> {
+    const { data, error } = await this.client
+      .from("proposals")
+      .insert({
+        proposer_id: input.proposerId,
+        recipient_id: input.recipientId,
+        status: "pending_pair",
+        expires_at: input.expiresAt,
+      })
+      .select(
+        "id, proposer_id, recipient_id, status, expires_at, pair_ustadh_approved, pair_ustadhah_approved, created_at",
+      )
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to create proposal.",
+      };
+    }
+
+    return {
+      ok: true,
+      proposal: {
+        id: String(data.id),
+        proposerId: String(data.proposer_id),
+        recipientId: String(data.recipient_id),
+        status: String(data.status) as ProposalStatus,
+        expiresAt: String(data.expires_at),
+        pairUstadhApproved: Boolean(data.pair_ustadh_approved),
+        pairUstadhahApproved: Boolean(data.pair_ustadhah_approved),
+        privateDeclineReason: null,
+        createdAt: String(data.created_at),
+      },
+    };
+  }
+
+  async createThread(input: {
+    proposalId: string;
+    stage: JourneyStage;
+    status: NaseebStatus;
+  }): Promise<{ ok: true; thread: MatchThreadRecord } | { ok: false; status: number; code: ReturnType<typeof mapPostgresErrorCode>["code"]; message: string }> {
+    const { data, error } = await this.client
+      .from("match_threads")
+      .insert({
+        proposal_id: input.proposalId,
+        stage: input.stage,
+        status: input.status,
+      })
+      .select("id, proposal_id, stage, status, cooling_off_until, created_at")
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to create match thread.",
+      };
+    }
+
+    return {
+      ok: true,
+      thread: {
+        id: String(data.id),
+        proposalId: String(data.proposal_id),
+        stage: Number(data.stage) as JourneyStage,
+        status: String(data.status) as NaseebStatus,
+        coolingOffUntil: data.cooling_off_until
+          ? String(data.cooling_off_until)
+          : null,
+        createdAt: String(data.created_at),
+      },
+    };
+  }
+
+  async getProposalById(id: string): Promise<ProposalRecord | null> {
+    const { data, error } = await this.client
+      .from("proposals")
+      .select(
+        "id, proposer_id, recipient_id, status, expires_at, pair_ustadh_approved, pair_ustadhah_approved, created_at",
+      )
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return {
+      id: String(data.id),
+      proposerId: String(data.proposer_id),
+      recipientId: String(data.recipient_id),
+      status: String(data.status) as ProposalStatus,
+      expiresAt: String(data.expires_at),
+      pairUstadhApproved: Boolean(data.pair_ustadh_approved),
+      pairUstadhahApproved: Boolean(data.pair_ustadhah_approved),
+      privateDeclineReason: null,
+      createdAt: String(data.created_at),
+    };
+  }
+
+  async getThreadByProposalId(
+    proposalId: string,
+  ): Promise<MatchThreadRecord | null> {
+    const { data, error } = await this.client
+      .from("match_threads")
+      .select("id, proposal_id, stage, status, cooling_off_until, created_at")
+      .eq("proposal_id", proposalId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return {
+      id: String(data.id),
+      proposalId: String(data.proposal_id),
+      stage: Number(data.stage) as JourneyStage,
+      status: String(data.status) as NaseebStatus,
+      coolingOffUntil: data.cooling_off_until
+        ? String(data.cooling_off_until)
+        : null,
+      createdAt: String(data.created_at),
+    };
+  }
+
+  async createMessage(input: {
+    threadId: string;
+    senderId: string;
+    rawBody: string;
+    dailySeq: number;
+    createdAt: string;
+  }): Promise<
+    | {
+        ok: true;
+        message: MessageRecord;
+        policyDecision: "allow" | "redact" | "hold_for_review";
+        reasonCodes: string[];
+      }
+    | {
+        ok: false;
+        status: number;
+        code: ReturnType<typeof mapPostgresErrorCode>["code"];
+        message: string;
+      }
+  > {
+    const policy = evaluateMessagePolicy(input.rawBody);
+    const moderationStatus: MessageRecord["moderationStatus"] =
+      policy.decision === "allow"
+        ? "allowed"
+        : policy.decision === "redact"
+          ? "redacted"
+          : "held_for_review";
+
+    // Never persist raw leaked contact text for redacted or held records.
+    const storedBody =
+      policy.decision === "allow"
+        ? input.rawBody.trim()
+        : (policy.redacted_body ?? "[held for review]");
+
+    const { data, error } = await this.client
+      .from("messages")
+      .insert({
+        thread_id: input.threadId,
+        sender_id: input.senderId,
+        body: storedBody,
+        moderation_status: moderationStatus,
+        daily_seq: input.dailySeq,
+        created_at: input.createdAt,
+      })
+      .select(
+        "id, thread_id, sender_id, body, moderation_status, daily_seq, created_at",
+      )
+      .single();
+
+    if (error || !data) {
+      const mapped = mapPostgresErrorCode(error?.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error?.message ?? "Failed to persist message.",
+      };
+    }
+
+    return {
+      ok: true,
+      policyDecision: policy.decision,
+      reasonCodes: policy.reason_codes,
+      message: {
+        id: String(data.id),
+        threadId: String(data.thread_id),
+        senderId: String(data.sender_id),
+        body: String(data.body),
+        moderationStatus: String(
+          data.moderation_status,
+        ) as MessageRecord["moderationStatus"],
+        dailySeq: Number(data.daily_seq),
+        createdAt: String(data.created_at),
+        reasonCodes: policy.reason_codes,
+        queuedForScholarReview: policy.decision === "hold_for_review",
+      },
+    };
+  }
+
+  async appendAuditEvent(input: {
+    actorId: string | null;
+    actorRole: AuditActorRole;
+    eventType: string;
+    entityId: string;
+    reasonCode: string | null;
+    metadata: Record<string, unknown>;
+    createdAt: string;
+  }): Promise<{ ok: true; event: AuditEventRecord } | { ok: false; status: number; code: string; message: string }> {
+    const writer = this.serviceClient;
+    if (!writer) {
+      return {
+        ok: false,
+        status: 503,
+        code: "SERVICE_ROLE_NOT_CONFIGURED",
+        message:
+          "Server-only service role key is not configured for audit_events writes.",
+      };
+    }
+
+    const latestQuery = writer.from("audit_events").select("event_hash");
+    const latestRes = latestQuery.order
+      ? await latestQuery.order("id", { ascending: false }).limit(1)
+      : { data: [], error: null };
+
+    const prevHash =
+      latestRes.data && latestRes.data[0]?.event_hash
+        ? String(latestRes.data[0].event_hash)
+        : this.genesisPrevHash;
+
+    const record = buildAuditEvent(input, prevHash);
+
+    const { error } = await writer
+      .from("audit_events")
+      .insert({
+        actor_id: record.actorId,
+        actor_role: record.actorRole,
+        event_type: record.eventType,
+        entity_id: record.entityId,
+        reason_code: record.reasonCode,
+        metadata: record.metadata,
+        prev_hash: record.prevHash,
+        event_hash: record.eventHash,
+        created_at: record.createdAt,
+      })
+      .select("event_hash")
+      .single();
+
+    if (error) {
+      const mapped = mapPostgresErrorCode(error.code);
+      return {
+        ok: false,
+        status: mapped.status,
+        code: mapped.code,
+        message: error.message,
+      };
+    }
+
+    return { ok: true, event: record };
+  }
+}
+
+function seedNonProductionDemoProfiles(store: InMemoryNaseebStore): void {
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.wali1,
+    role: "wali",
+    displayAlias: "Wali One (Brother)",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.wali2,
+    role: "wali",
+    displayAlias: "Wali Two (Father)",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.seeker1,
+    role: "seeker",
+    displayAlias: "Seeker One",
+    verificationStatus: "verified",
+    waliId: DEMO_ACTOR_IDS.wali1,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.seeker2,
+    role: "seeker",
+    displayAlias: "Seeker Two",
+    verificationStatus: "verified",
+    waliId: DEMO_ACTOR_IDS.wali2,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.seeker3,
+    role: "seeker",
+    displayAlias: "Seeker Three",
+    verificationStatus: "verified",
+    waliId: DEMO_ACTOR_IDS.wali1,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.ustadh1,
+    role: "ustadh",
+    displayAlias: "Ustadh Desk",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+  store.seedProfile({
+    id: DEMO_ACTOR_IDS.ustadhah1,
+    role: "ustadhah",
+    displayAlias: "Ustadhah Desk",
+    verificationStatus: "verified",
+    waliId: null,
+  });
+}
+
+// Default process-local adapter; seeded strictly outside production for offline tests & local demo.
 const defaultStore = new InMemoryNaseebStore();
+if (process.env.NODE_ENV !== "production") {
+  seedNonProductionDemoProfiles(defaultStore);
+}
+
+export function selectStoreMode(
+  env: NodeJS.ProcessEnv = process.env,
+): "supabase" | "memory" {
+  const readiness = getSupabaseServerReadiness(env);
+  if (readiness.supabaseConfigured && readiness.hasServiceRoleKey) {
+    return "supabase";
+  }
+  return "memory";
+}
 
 export function getDefaultStore(): NaseebStore {
   return defaultStore;
+}
+
+export function getWorkspaceSnapshot(
+  store: NaseebStore,
+  viewerRole: ActorContext["role"],
+) {
+  const proposals = store.listProposals().map(toSafeProposalProjection);
+  const threads = store.listThreads();
+  const messages = threads.flatMap((thread) =>
+    store
+      .listMessagesForThread(thread.id)
+      .map((msg) => toSafeMessageProjection(msg, viewerRole)),
+  );
+  const auditEvents = store.listAuditEvents();
+  const auditVerification = verifyAuditChain(auditEvents);
+
+  return {
+    proposals,
+    threads,
+    messages,
+    audit: {
+      count: auditEvents.length,
+      latestHash:
+        auditEvents.length > 0
+          ? auditEvents[auditEvents.length - 1].eventHash
+          : GENESIS_HASH,
+      valid: auditVerification.valid,
+    },
+    demoActors: process.env.NODE_ENV !== "production" ? DEMO_ACTOR_IDS : null,
+  };
 }
 
 function checkIdempotency(
@@ -445,8 +944,10 @@ export function handleCreateProposal(
   }
 
   const body = rawBody as Partial<CreateProposalRequest> | null;
-  const proposerId = typeof body?.proposerId === "string" ? body.proposerId.trim() : "";
-  const recipientId = typeof body?.recipientId === "string" ? body.recipientId.trim() : "";
+  const proposerId =
+    typeof body?.proposerId === "string" ? body.proposerId.trim() : "";
+  const recipientId =
+    typeof body?.recipientId === "string" ? body.recipientId.trim() : "";
 
   if (!proposerId || !recipientId || proposerId === recipientId) {
     return rememberResponse(
@@ -756,8 +1257,14 @@ export function handleProposalDecision(
       typeof body?.coolingOffUntil === "string"
         ? body.coolingOffUntil.trim()
         : "";
-    const parsedUntil = coolingOffUntil ? new Date(coolingOffUntil).getTime() : Number.NaN;
-    if (!coolingOffUntil || Number.isNaN(parsedUntil) || parsedUntil <= nowDate.getTime()) {
+    const parsedUntil = coolingOffUntil
+      ? new Date(coolingOffUntil).getTime()
+      : Number.NaN;
+    if (
+      !coolingOffUntil ||
+      Number.isNaN(parsedUntil) ||
+      parsedUntil <= nowDate.getTime()
+    ) {
       return rememberResponse(
         store,
         scope,
@@ -981,4 +1488,3 @@ export function handleSendMessage(
     },
   });
 }
-

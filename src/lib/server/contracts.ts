@@ -214,12 +214,8 @@ export function computePayloadFingerprint(payload: unknown): string {
 }
 
 /**
- * Chunk 4 actor-resolution seam.
- *
- * Production ALWAYS fails closed (401 UNAUTHORIZED) until real Supabase Auth
- * session verification is wired in the auth chunk.
- * In non-production environments (local dev / tests), explicit actor headers
- * may be supplied to exercise role-scoped authorization paths.
+ * Legacy non-production header actor stub kept for deterministic tests and local dev.
+ * Always fails closed (401 UNAUTHORIZED) when `nodeEnv === "production"`.
  */
 export function resolveActorFromHeaders(
   headers: Headers,
@@ -231,7 +227,7 @@ export function resolveActorFromHeaders(
       response: apiError(
         401,
         "UNAUTHORIZED",
-        "Authenticated session verification is not enabled yet.",
+        "Authentication is required.",
       ),
     };
   }
@@ -254,6 +250,49 @@ export function resolveActorFromHeaders(
     ok: true,
     actor: { id, role },
   };
+}
+
+/**
+ * Session-first actor resolver:
+ * 1. Checks verified Supabase Auth session actor first (never overridden by headers).
+ * 2. Fails closed (401) in production when no verified session exists.
+ * 3. Falls back to explicit non-production header stub only in dev/test mode.
+ */
+export async function resolveActorContext(
+  headers: Headers,
+  options: {
+    getSessionActor?: () => Promise<ActorContext | null>;
+    nodeEnv?: string;
+  } = {},
+): Promise<
+  | { ok: true; actor: ActorContext; source: "supabase" | "dev-header" }
+  | { ok: false; response: ServiceResponse<ApiErrorBody> }
+> {
+  if (options.getSessionActor) {
+    const sessionActor = await options.getSessionActor();
+    if (sessionActor) {
+      return { ok: true, actor: sessionActor, source: "supabase" };
+    }
+  }
+
+  const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+  if (nodeEnv === "production") {
+    return {
+      ok: false,
+      response: apiError(
+        401,
+        "UNAUTHORIZED",
+        "Authenticated session is required.",
+      ),
+    };
+  }
+
+  const headerRes = resolveActorFromHeaders(headers, { nodeEnv });
+  if (!headerRes.ok) {
+    return headerRes;
+  }
+
+  return { ok: true, actor: headerRes.actor, source: "dev-header" };
 }
 
 export function canCreateProposal(actor: ActorContext): boolean {

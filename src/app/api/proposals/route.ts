@@ -2,14 +2,46 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   apiError,
   extractIdempotencyKey,
-  resolveActorFromHeaders,
+  resolveActorContext,
 } from "@/lib/server/contracts";
-import { getDefaultStore, handleCreateProposal } from "@/lib/server/store";
+import {
+  getDefaultStore,
+  getWorkspaceSnapshot,
+  handleCreateProposal,
+} from "@/lib/server/store";
+import { resolveSupabaseSessionActor } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
+export async function GET(request: NextRequest) {
+  const actorRes = await resolveActorContext(request.headers, {
+    getSessionActor: resolveSupabaseSessionActor,
+  });
+  if (!actorRes.ok) {
+    return NextResponse.json(actorRes.response.body, {
+      status: actorRes.response.status,
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+
+  const snapshot = getWorkspaceSnapshot(getDefaultStore(), actorRes.actor.role);
+  return NextResponse.json(
+    {
+      source: actorRes.source,
+      actor: actorRes.actor,
+      ...snapshot,
+    },
+    {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}
+
 export async function POST(request: NextRequest) {
-  const actorRes = resolveActorFromHeaders(request.headers);
+  const actorRes = await resolveActorContext(request.headers, {
+    getSessionActor: resolveSupabaseSessionActor,
+  });
   if (!actorRes.ok) {
     return NextResponse.json(actorRes.response.body, {
       status: actorRes.response.status,
@@ -47,6 +79,7 @@ export async function POST(request: NextRequest) {
     status: result.status,
     headers: {
       "Cache-Control": "no-store",
+      "X-Auth-Source": actorRes.source,
       "X-Idempotency-Replayed": result.replayed ? "true" : "false",
     },
   });

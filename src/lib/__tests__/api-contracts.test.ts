@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { verifyAuditChain } from "../audit";
 import {
   extractIdempotencyKey,
+  resolveActorContext,
   resolveActorFromHeaders,
   toSafeMessageProjection,
   type ActorContext,
@@ -11,10 +12,14 @@ import {
 } from "../server/contracts";
 import {
   InMemoryNaseebStore,
+  SupabaseNaseebStore,
   getSupabaseServerReadiness,
   handleCreateProposal,
   handleProposalDecision,
   handleSendMessage,
+  mapPostgresErrorCode,
+  selectStoreMode,
+  type SupabaseLikeClient,
 } from "../server/store";
 
 function createSeededStore(options: { verifiedWalis?: boolean } = {}) {
@@ -428,5 +433,277 @@ describe("POST /api/threads/[id]/messages — policy guard & audit wiring", () =
     assert.ok(events.some((e) => e.eventType === "MESSAGE_REDACTED"));
     assert.ok(events.some((e) => e.eventType === "MESSAGE_HELD_FOR_REVIEW"));
     assert.equal(verifyAuditChain(events).valid, true);
+  });
+});
+
+describe("Chunk 5 — Supabase adapter & session-first auth resolution", () => {
+  it("prefers verified Supabase session actor over forged headers and fails closed in production", async () => {
+    const forgedHeaders = new Headers({
+      "x-naseeb-actor-id": "admin-forged",
+      "x-naseeb-actor-role": "admin",
+    });
+
+    const withSession = await resolveActorContext(forgedHeaders, {
+      nodeEnv: "development",
+      getSessionActor: async () => ({ id: "real-seeker-1", role: "seeker" }),
+    });
+    assert.equal(withSession.ok, true);
+    if (withSession.ok) {
+      assert.equal(withSession.source, "supabase");
+      assert.deepEqual(withSession.actor, {
+        id: "real-seeker-1",
+        role: "seeker",
+      });
+    }
+
+    const prodNoSession = await resolveActorContext(forgedHeaders, {
+      nodeEnv: "production",
+      getSessionActor: async () => null,
+    });
+    assert.equal(prodNoSession.ok, false);
+    if (!prodNoSession.ok) {
+      assert.equal(prodNoSession.response.status, 401);
+    }
+  });
+
+  it("maps Postgres 23505/23514 errors and chains audit_events via service client", async () => {
+    assert.deepEqual(mapPostgresErrorCode("23505"), {
+      status: 409,
+      code: "CONFLICT_ACTIVE_PROPOSAL",
+    });
+    assert.deepEqual(mapPostgresErrorCode("23514"), {
+      status: 409,
+      code: "MISSING_VERIFIED_WALI",
+    });
+
+    const conflictMock: SupabaseLikeClient = {
+      from() {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: null, error: null }),
+                };
+              },
+            };
+          },
+          insert() {
+            return {
+              select() {
+                return {
+                  single: async () => ({
+                    data: null,
+                    error: { code: "23505", message: "duplicate active proposal" },
+                  }),
+                };
+              },
+            };
+          },
+          update() {
+            return {
+              eq() {
+                return {
+                  select() {
+                    return {
+                      single: async () => ({ data: null, error: null }),
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+
+    const insertedAudit: Record<string, unknown>[] = [];
+    const auditMock: SupabaseLikeClient = {
+      from() {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: null, error: null }),
+                };
+              },
+              order() {
+                return {
+                  limit: async () => ({
+                    data: insertedAudit.length
+                      ? [
+                          {
+                            event_hash:
+                              insertedAudit[insertedAudit.length - 1]
+                                .event_hash,
+                          },
+                        ]
+                      : [],
+                    error: null,
+                  }),
+                };
+              },
+            };
+          },
+          insert(values) {
+            insertedAudit.push(values);
+            return {
+              select() {
+                return {
+                  single: async () => ({
+                    data: { event_hash: values.event_hash },
+                    error: null,
+                  }),
+                };
+              },
+            };
+          },
+          update() {
+            return {
+              eq() {
+                return {
+                  select() {
+                    return {
+                      single: async () => ({ data: null, error: null }),
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+
+    const adapter = new SupabaseNaseebStore(conflictMock, auditMock);
+    const propRes = await adapter.createProposal({
+      proposerId: "s1",
+      recipientId: "s2",
+      expiresAt: "2026-12-30T00:00:00.000Z",
+    });
+    assert.equal(propRes.ok, false);
+    if (!propRes.ok) {
+      assert.equal(propRes.status, 409);
+      assert.equal(propRes.code, "CONFLICT_ACTIVE_PROPOSAL");
+    }
+
+    const ev1 = await adapter.appendAuditEvent({
+      actorId: "u1",
+      actorRole: "ustadh",
+      eventType: "PAIR_APPROVED",
+      entityId: "p1",
+      reasonCode: "OK",
+      metadata: { approved: true },
+      createdAt: "2026-12-27T15:00:00.000Z",
+    });
+    const ev2 = await adapter.appendAuditEvent({
+      actorId: "u2",
+      actorRole: "ustadhah",
+      eventType: "PAIR_APPROVED",
+      entityId: "p1",
+      reasonCode: "OK",
+      metadata: { approved: true },
+      createdAt: "2026-12-27T15:05:00.000Z",
+    });
+
+    assert.equal(ev1.ok, true);
+    assert.equal(ev2.ok, true);
+    if (ev1.ok && ev2.ok) {
+      assert.equal(verifyAuditChain([ev1.event, ev2.event]).valid, true);
+    }
+
+    // Without service client, audit writes fail closed with 503
+    const noServiceAdapter = new SupabaseNaseebStore(conflictMock, null);
+    const blockedAudit = await noServiceAdapter.appendAuditEvent({
+      actorId: "u1",
+      actorRole: "ustadh",
+      eventType: "PAIR_APPROVED",
+      entityId: "p1",
+      reasonCode: "OK",
+      metadata: {},
+      createdAt: "2026-12-27T15:10:00.000Z",
+    });
+    assert.equal(blockedAudit.ok, false);
+    if (!blockedAudit.ok) {
+      assert.equal(blockedAudit.status, 503);
+    }
+
+    // Store-mode factory picks supabase only when URL + publishable + service key are all set
+    assert.equal(
+      selectStoreMode({
+        NODE_ENV: "test",
+        NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+        SUPABASE_SERVICE_ROLE_KEY: "srv-placeholder",
+      } as NodeJS.ProcessEnv),
+      "supabase",
+    );
+    assert.equal(
+      selectStoreMode({
+        NODE_ENV: "test",
+        NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+      } as NodeJS.ProcessEnv),
+      "memory",
+    );
+
+    // Policy-guarded Supabase message write never persists raw contact leaks
+    const insertedMsgs: Record<string, unknown>[] = [];
+    const msgMock: SupabaseLikeClient = {
+      from() {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: null, error: null }),
+                };
+              },
+            };
+          },
+          insert(values) {
+            insertedMsgs.push(values);
+            return {
+              select() {
+                return {
+                  single: async () => ({
+                    data: { id: "m-1", ...values },
+                    error: null,
+                  }),
+                };
+              },
+            };
+          },
+          update() {
+            return {
+              eq() {
+                return {
+                  select() {
+                    return {
+                      single: async () => ({ data: null, error: null }),
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+    const msgAdapter = new SupabaseNaseebStore(msgMock, auditMock);
+    const redMsg = await msgAdapter.createMessage({
+      threadId: "t-1",
+      senderId: "s-1",
+      rawBody: "Call +251 911 223 344",
+      dailySeq: 1,
+      createdAt: "2026-12-27T16:00:00.000Z",
+    });
+    assert.equal(redMsg.ok, true);
+    if (redMsg.ok) {
+      assert.equal(redMsg.policyDecision, "redact");
+      assert.equal(redMsg.message.moderationStatus, "redacted");
+      assert.equal(String(insertedMsgs[0].body).includes("223 344"), false);
+    }
   });
 });
