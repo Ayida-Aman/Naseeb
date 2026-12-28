@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isActorRole, type ActorContext } from "@/lib/server/contracts";
+import { resolveServerSupabaseSecretKey } from "@/lib/server/store";
 
 function assertServerOnly() {
   if (typeof window !== "undefined") {
@@ -46,19 +47,21 @@ export async function createSupabaseServerClient(): Promise<SupabaseClient | nul
 
 /**
  * Server-only privileged Supabase client for append-only `audit_events` writes
- * and server-verified invariants. Returns null when SUPABASE_SERVICE_ROLE_KEY is unset.
+ * and server-verified invariants.
+ * Prefers `SUPABASE_SECRET_KEY` (`sb_secret_...`), falling back to legacy
+ * `SUPABASE_SERVICE_ROLE_KEY` during migration. Returns null when neither is set.
  */
 export function createSupabaseServiceClient(): SupabaseClient | null {
   assertServerOnly();
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const secretKey = resolveServerSupabaseSecretKey(process.env);
 
-  if (!url || !serviceRoleKey) {
+  if (!url || !secretKey) {
     return null;
   }
 
-  return createClient(url, serviceRoleKey, {
+  return createClient(url, secretKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
@@ -69,36 +72,42 @@ export function createSupabaseServiceClient(): SupabaseClient | null {
 /**
  * Resolves the authenticated actor strictly from verified Supabase Auth (`getUser()`)
  * and the authoritative `public.profiles.role` column (never `user_metadata`).
+ * Fails closed (returns null) on any auth or lookup error.
  */
 export async function resolveSupabaseSessionActor(): Promise<ActorContext | null> {
   assertServerOnly();
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) {
+      return null;
+    }
+
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData.user?.id) {
+      return null;
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("id, role")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+
+    if (profileError || !profile || typeof profile.role !== "string") {
+      return null;
+    }
+
+    const id = typeof profile.id === "string" ? profile.id.trim() : "";
+    if (!id || !isActorRole(profile.role)) {
+      return null;
+    }
+
+    return {
+      id,
+      role: profile.role,
+    };
+  } catch {
     return null;
   }
-
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData.user) {
-    return null;
-  }
-
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("id, role")
-    .eq("id", userData.user.id)
-    .maybeSingle();
-
-  if (profileError || !profile || typeof profile.role !== "string") {
-    return null;
-  }
-
-  if (!isActorRole(profile.role)) {
-    return null;
-  }
-
-  return {
-    id: String(profile.id),
-    role: profile.role,
-  };
 }

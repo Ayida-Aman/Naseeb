@@ -18,6 +18,7 @@ import {
   handleProposalDecision,
   handleSendMessage,
   mapPostgresErrorCode,
+  resolveServerSupabaseSecretKey,
   selectStoreMode,
   type SupabaseLikeClient,
 } from "../server/store";
@@ -125,21 +126,72 @@ describe("api contracts — headers & readiness", () => {
     }
   });
 
-  it("reports Supabase readiness flags without leaking secrets", () => {
-    const status = getSupabaseServerReadiness({
+  it("reports Supabase readiness flags without leaking secrets and prefers SUPABASE_SECRET_KEY", () => {
+    const modernStatus = getSupabaseServerReadiness({
       NODE_ENV: "test",
       NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
-      SUPABASE_SERVICE_ROLE_KEY: "secret-placeholder",
+      SUPABASE_SECRET_KEY: "sb_secret_placeholder",
+      SUPABASE_SERVICE_ROLE_KEY: "legacy-placeholder",
     } as NodeJS.ProcessEnv);
 
-    assert.deepEqual(status, {
+    assert.deepEqual(modernStatus, {
       supabaseConfigured: true,
       hasUrl: true,
       hasPublishableKey: true,
+      hasSecretKey: true,
       hasServiceRoleKey: true,
+      secretKeySource: "secret_key",
     });
-    assert.equal(JSON.stringify(status).includes("secret-placeholder"), false);
+    assert.equal(
+      JSON.stringify(modernStatus).includes("sb_secret_placeholder"),
+      false,
+    );
+    assert.equal(
+      resolveServerSupabaseSecretKey({
+        NODE_ENV: "test",
+        SUPABASE_SECRET_KEY: "sb_secret_primary",
+        SUPABASE_SERVICE_ROLE_KEY: "legacy-fallback",
+      } as NodeJS.ProcessEnv),
+      "sb_secret_primary",
+    );
+    assert.equal(
+      resolveServerSupabaseSecretKey({
+        NODE_ENV: "test",
+        SUPABASE_SERVICE_ROLE_KEY: "legacy-fallback",
+      } as NodeJS.ProcessEnv),
+      "legacy-fallback",
+    );
+    assert.equal(
+      resolveServerSupabaseSecretKey({ NODE_ENV: "test" } as NodeJS.ProcessEnv),
+      null,
+    );
+
+    const legacyStatus = getSupabaseServerReadiness({
+      NODE_ENV: "test",
+      NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+      SUPABASE_SERVICE_ROLE_KEY: "legacy-placeholder",
+    } as NodeJS.ProcessEnv);
+    assert.equal(legacyStatus.secretKeySource, "legacy_service_role");
+    assert.equal(legacyStatus.hasSecretKey, true);
+  });
+
+  it("rejects non-object JSON payloads cleanly with 400 BAD_REQUEST", () => {
+    const store = createSeededStore();
+    for (const badBody of [null, [], "text", 42]) {
+      const res = handleCreateProposal(
+        store,
+        USTADH,
+        `bad-body-${String(badBody)}-001`,
+        badBody,
+      );
+      assert.equal(res.status, 400);
+      assert.equal(
+        (res.body as { error: { code: string } }).error.code,
+        "BAD_REQUEST",
+      );
+    }
   });
 });
 
@@ -629,7 +681,16 @@ describe("Chunk 5 — Supabase adapter & session-first auth resolution", () => {
       assert.equal(blockedAudit.status, 503);
     }
 
-    // Store-mode factory picks supabase only when URL + publishable + service key are all set
+    // Store-mode factory picks supabase with modern SUPABASE_SECRET_KEY or legacy fallback
+    assert.equal(
+      selectStoreMode({
+        NODE_ENV: "test",
+        NEXT_PUBLIC_SUPABASE_URL: "https://demo.invalid",
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "pub-placeholder",
+        SUPABASE_SECRET_KEY: "sb_secret_placeholder",
+      } as NodeJS.ProcessEnv),
+      "supabase",
+    );
     assert.equal(
       selectStoreMode({
         NODE_ENV: "test",

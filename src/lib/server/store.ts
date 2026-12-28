@@ -61,17 +61,37 @@ export interface IdempotencyRecord {
   body: ApiResponseBody;
 }
 
+export type SecretKeySource = "secret_key" | "legacy_service_role" | "none";
+
 export interface SupabaseReadinessStatus {
   supabaseConfigured: boolean;
   hasUrl: boolean;
   hasPublishableKey: boolean;
+  hasSecretKey: boolean;
+  /** Maintained for backwards compatibility with existing /api/health consumers. */
   hasServiceRoleKey: boolean;
+  secretKeySource: SecretKeySource;
+}
+
+/**
+ * Resolves the server-only Supabase privileged API key.
+ * Prefers modern `SUPABASE_SECRET_KEY` (`sb_secret_...`), falling back to legacy
+ * `SUPABASE_SERVICE_ROLE_KEY` during the early-2027 deprecation window.
+ */
+export function resolveServerSupabaseSecretKey(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const modern = env.SUPABASE_SECRET_KEY?.trim();
+  if (modern) return modern;
+  const legacy = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (legacy) return legacy;
+  return null;
 }
 
 /**
  * Non-sensitive server-side readiness descriptor for Supabase env configuration.
  * NEVER returns secret values or raw URLs.
- * SUPABASE_SERVICE_ROLE_KEY is read strictly on the server.
+ * Secret keys are read strictly on the server.
  */
 export function getSupabaseServerReadiness(
   env: NodeJS.ProcessEnv = process.env,
@@ -80,13 +100,22 @@ export function getSupabaseServerReadiness(
   const hasPublishableKey = Boolean(
     env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim(),
   );
-  const hasServiceRoleKey = Boolean(env.SUPABASE_SERVICE_ROLE_KEY?.trim());
+  const modernSet = Boolean(env.SUPABASE_SECRET_KEY?.trim());
+  const legacySet = Boolean(env.SUPABASE_SERVICE_ROLE_KEY?.trim());
+  const hasSecretKey = modernSet || legacySet;
+  const secretKeySource: SecretKeySource = modernSet
+    ? "secret_key"
+    : legacySet
+      ? "legacy_service_role"
+      : "none";
 
   return {
     supabaseConfigured: hasUrl && hasPublishableKey,
     hasUrl,
     hasPublishableKey,
-    hasServiceRoleKey,
+    hasSecretKey,
+    hasServiceRoleKey: hasSecretKey,
+    secretKeySource,
   };
 }
 
@@ -719,7 +748,7 @@ export class SupabaseNaseebStore {
         status: 503,
         code: "SERVICE_ROLE_NOT_CONFIGURED",
         message:
-          "Server-only service role key is not configured for audit_events writes.",
+          "Server-only Supabase secret key is not configured for audit_events writes.",
       };
     }
 
@@ -728,12 +757,21 @@ export class SupabaseNaseebStore {
       ? await latestQuery.order("id", { ascending: false }).limit(1)
       : { data: [], error: null };
 
-    const prevHash =
+    const rawPrev =
       latestRes.data && latestRes.data[0]?.event_hash
-        ? String(latestRes.data[0].event_hash)
+        ? String(latestRes.data[0].event_hash).trim()
         : this.genesisPrevHash;
 
-    const record = buildAuditEvent(input, prevHash);
+    if (!/^[0-9a-f]{64}$/.test(rawPrev)) {
+      return {
+        ok: false,
+        status: 500,
+        code: "INTERNAL_ERROR",
+        message: "Audit ledger head hash is malformed.",
+      };
+    }
+
+    const record = buildAuditEvent(input, rawPrev);
 
     const { error } = await writer
       .from("audit_events")
@@ -827,10 +865,14 @@ export function selectStoreMode(
   env: NodeJS.ProcessEnv = process.env,
 ): "supabase" | "memory" {
   const readiness = getSupabaseServerReadiness(env);
-  if (readiness.supabaseConfigured && readiness.hasServiceRoleKey) {
+  if (readiness.supabaseConfigured && readiness.hasSecretKey) {
     return "supabase";
   }
   return "memory";
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function getDefaultStore(): NaseebStore {
@@ -943,7 +985,17 @@ export function handleCreateProposal(
     );
   }
 
-  const body = rawBody as Partial<CreateProposalRequest> | null;
+  if (!isPlainObject(rawBody)) {
+    return rememberResponse(
+      store,
+      scope,
+      idempotencyKey,
+      fingerprint,
+      apiError(400, "BAD_REQUEST", "Request body must be a JSON object."),
+    );
+  }
+
+  const body = rawBody as Partial<CreateProposalRequest>;
   const proposerId =
     typeof body?.proposerId === "string" ? body.proposerId.trim() : "";
   const recipientId =
@@ -1056,7 +1108,17 @@ export function handleProposalDecision(
     );
   }
 
-  const body = rawBody as Partial<ProposalDecisionRequest> | null;
+  if (!isPlainObject(rawBody)) {
+    return rememberResponse(
+      store,
+      scope,
+      idempotencyKey,
+      fingerprint,
+      apiError(400, "BAD_REQUEST", "Request body must be a JSON object."),
+    );
+  }
+
+  const body = rawBody as Partial<ProposalDecisionRequest>;
   const action = body?.action;
   if (!action || !VALID_DECISION_ACTIONS.has(action)) {
     return rememberResponse(
@@ -1427,7 +1489,17 @@ export function handleSendMessage(
     );
   }
 
-  const payload = rawBody as Partial<SendMessageRequest> | null;
+  if (!isPlainObject(rawBody)) {
+    return rememberResponse(
+      store,
+      scope,
+      idempotencyKey,
+      fingerprint,
+      apiError(400, "BAD_REQUEST", "Request body must be a JSON object."),
+    );
+  }
+
+  const payload = rawBody as Partial<SendMessageRequest>;
   const policy = evaluateMessagePolicy(payload?.body);
   const createdAt = store.now().toISOString();
 
