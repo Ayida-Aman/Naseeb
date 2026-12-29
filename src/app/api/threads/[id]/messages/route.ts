@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   apiError,
   canSendMessage,
+  computePayloadFingerprint,
   extractIdempotencyKey,
   resolveActorContext,
 } from "@/lib/server/contracts";
@@ -12,6 +13,10 @@ import {
   resolvePersistenceMode,
   type SupabaseLikeClient,
 } from "@/lib/server/store";
+import {
+  checkDbIdempotency,
+  saveDbIdempotency,
+} from "@/lib/server/supabase-queries";
 import { NASEEB_STATUS } from "@/lib/states";
 import {
   createSupabaseServerClient,
@@ -58,6 +63,33 @@ export async function POST(
   const mode = resolvePersistenceMode(actorRes.source);
 
   if (mode === "supabase") {
+    const service = createSupabaseServiceClient();
+    const client = await createSupabaseServerClient();
+    const fingerprint = computePayloadFingerprint(body);
+
+    const idemCheck = await checkDbIdempotency(service, idemRes.key, fingerprint);
+    if (idemCheck.hit) {
+      if (idemCheck.conflict) {
+        const err = apiError(
+          409,
+          "CONFLICT_IDEMPOTENCY_MISMATCH",
+          "Idempotency-Key was already used with a different request payload.",
+        );
+        return NextResponse.json(err.body, {
+          status: err.status,
+          headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
+        });
+      }
+      return NextResponse.json(idemCheck.body, {
+        status: idemCheck.status,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Store-Mode": mode,
+          "X-Idempotency-Replayed": "true",
+        },
+      });
+    }
+
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
       const err = apiError(400, "BAD_REQUEST", "Request body must be a JSON object.");
       return NextResponse.json(err.body, {
@@ -67,12 +99,22 @@ export async function POST(
     }
 
     const rawBody = (body as { body?: unknown }).body;
-    const client = await createSupabaseServerClient();
-    const service = createSupabaseServiceClient();
-    if (client) {
+    if (typeof rawBody === "string" && rawBody.trim().length > 300) {
+      const err = apiError(
+        400,
+        "BAD_REQUEST",
+        "Guided answers must be 300 characters or fewer.",
+      );
+      return NextResponse.json(err.body, {
+        status: err.status,
+        headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
+      });
+    }
+
+    if (client && service) {
       const adapter = new SupabaseNaseebStore(
         client as unknown as SupabaseLikeClient,
-        service as unknown as SupabaseLikeClient | null,
+        service as unknown as SupabaseLikeClient,
       );
       const thread = await adapter.getThreadById(id);
       if (!thread) {
@@ -117,19 +159,18 @@ export async function POST(
         });
       }
 
-      const existingMsgs = await adapter.listSafeMessagesForThread(
-        thread.id,
-        actorRes.actor.role,
-      );
       const createdAt = new Date().toISOString();
-      const dayKey = createdAt.slice(0, 10);
-      const dailySeq =
-        existingMsgs.filter(
-          (m) =>
-            m.senderId === actorRes.actor.id &&
-            m.createdAt.slice(0, 10) === dayKey,
-        ).length + 1;
+      const dayStart = `${createdAt.slice(0, 10)}T00:00:00.000Z`;
+      const { count } = await service
+        .from("messages")
+        .select("id", { count: "exact", head: true })
+        .eq("thread_id", thread.id)
+        .eq("sender_id", actorRes.actor.id)
+        .gte("created_at", dayStart);
+      const dailySeq = (count ?? 0) + 1;
 
+      // adapter.createMessage runs evaluateMessagePolicy() server-side and uses
+      // serviceClient for 'allowed' / 'redacted' while keeping RLS fail-closed.
       const sent = await adapter.createMessage({
         threadId: thread.id,
         senderId: actorRes.actor.id,
@@ -167,36 +208,46 @@ export async function POST(
         auditEventHash = auditRes.ok ? auditRes.event.eventHash : null;
       }
 
-      return NextResponse.json(
-        {
-          persistence: "supabase",
-          policyDecision: sent.policyDecision,
-          reasonCodes: sent.reasonCodes,
-          requiresScholarReview: sent.policyDecision === "hold_for_review",
-          queuedForScholarReview: sent.policyDecision === "hold_for_review",
-          message: {
-            id: sent.message.id,
-            threadId: sent.message.threadId,
-            senderId: sent.message.senderId,
-            visibleBody:
-              sent.message.moderationStatus === "allowed"
-                ? sent.message.body
-                : null,
-            moderationStatus: sent.message.moderationStatus,
-            dailySeq: sent.message.dailySeq,
-            createdAt: sent.message.createdAt,
-          },
-          auditEventHash,
+      const status = sent.policyDecision === "hold_for_review" ? 202 : 201;
+      const responseBody = {
+        persistence: "supabase",
+        policyDecision: sent.policyDecision,
+        reasonCodes: sent.reasonCodes,
+        requiresScholarReview: sent.policyDecision === "hold_for_review",
+        queuedForScholarReview: sent.policyDecision === "hold_for_review",
+        message: {
+          id: sent.message.id,
+          threadId: sent.message.threadId,
+          senderId: sent.message.senderId,
+          visibleBody:
+            sent.message.moderationStatus === "allowed"
+              ? sent.message.body
+              : null,
+          moderationStatus: sent.message.moderationStatus,
+          dailySeq: sent.message.dailySeq,
+          createdAt: sent.message.createdAt,
         },
-        {
-          status: sent.policyDecision === "hold_for_review" ? 202 : 201,
-          headers: {
-            "Cache-Control": "no-store",
-            "X-Auth-Source": actorRes.source,
-            "X-Store-Mode": mode,
-          },
+        auditEventHash,
+      };
+      await saveDbIdempotency(service, {
+        idempotencyKey: idemRes.key,
+        actorId: actorRes.actor.id,
+        actionType: `send_message:${thread.id}`,
+        fingerprint,
+        statusCode: status,
+        responseBody,
+        entityId: sent.message.id,
+      });
+
+      return NextResponse.json(responseBody, {
+        status,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Auth-Source": actorRes.source,
+          "X-Store-Mode": mode,
+          "X-Idempotency-Replayed": "false",
         },
-      );
+      });
     }
   }
 

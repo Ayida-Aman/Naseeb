@@ -28,7 +28,7 @@ To make the explainable shortlist realistic (filtering, deal-breakers, and non-p
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `yusuf-t` | `male` | CMC | 27–30 | MSc / Civil Engineer | Never married | `ready_for_match` | Eligible shortlist candidate; strong match on deen/goals, open to relocation. |
 | `ibrahim-h` | `male` | Gerji | 31–35 | BSc / Accountant | Divorced, 1 child | `ready_for_match` | Tests attention flags & deal-breaker filtering (children preference). |
-| `omar-a` | `male` | Ayat | 25–28 | BSc / Software Developer | Never married | `pending_course` | Demonstrates Stage 2 gate (excluded from shortlist). |
+| `omar-a` | `male` | Ayat | 25–28 | BSc / Software Developer | Never married | `pending_prepare` | Demonstrates Stage 2 gate with a **pending certificate upload** awaiting manual scholar review (excluded from shortlist). |
 | `hana-b` | `female` | Megenagna | 25–28 | BSc / Pharmacist | Never married | `ready_for_match` | Eligible shortlist candidate paired in a **pending_pair** proposal awaiting Ustadhah approval. |
 | `meriem-s` | `female` | Sarbet | 26–29 | MSc / Architect | Never married | `ready_for_match` | Eligible shortlist candidate; demonstrates unapproved photo privacy & deal-breaker check. |
 | `fatima-n` | `female` | Lideta | 24–27 | BA / Teacher | Never married | `unverified` (`LOCKED_NO_WALI`) | Demonstrates verified-wali gate and unverified profile state. |
@@ -39,8 +39,9 @@ Plus a second verified wali (`wali-hassan`, Piassa) linked to `hana-b` and `meri
 
 ## 3. Interconnected Seeded Records
 
-1. **Course & Question Bank:**
-   - 5 concise draft/proposed marriage-prep modules (clearly labeled *"Draft content pending scholar review"*) with short quizzes.
+1. **Stage 2 Preparation Records & Question Bank:**
+   - **No in-house course modules or quizzes** (replaced by the Three-Path Preparation & Verification System).
+   - Seed realistic Stage 2 examples: 1 **approved** certificate (`dawit-k`, placeholder synthetic PDF in private `prep-certificates` bucket), 1 **passed** knowledge check (`sara-m`, assessed by `ustadhah-amina`), 1 **pending_review** certificate (`omar-a`, ready for live manual approve/reject demo), 1 **rejected** certificate example with recorded reason, and 1 **requested** knowledge check awaiting scheduling.
    - 18 curated guided-talk questions across 5 topics (`Faith & Worship`, `Family & Wali`, `Finances & Living`, `Communication & Conflict`, `Children & Future`).
 2. **Proposals (Showing Every State):**
    - **Active (`status = 'active'`):** `dawit-k` ↔ `sara-m` (both scholars approved, both seekers consented, `match_threads` at Stage 6).
@@ -64,7 +65,7 @@ Plus a second verified wali (`wali-hassan`, Piassa) linked to `hana-b` and `meri
   - **Refuses to run** if `NODE_ENV === "production"` unless `ALLOW_DEMO_SEED=1` is explicitly set.
   - Requires `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `DEMO_SEED_PASSWORD` (read from env; never logged or hardcoded).
   - Creates/updates demo Auth users via Supabase Admin API (`auth.admin.createUser` with `email_confirm: true`), tagging rows with deterministic UUIDs or `demo_batch` metadata so re-running is **idempotent**.
-  - Inserts profiles, walis, course modules/progress, interviews, question bank, proposals, thread, messages (passed through `evaluateMessagePolicy()`), `do_not_match`, and hash-chained `audit_events`.
+  - Inserts profiles, walis, preparation submissions / knowledge check examples (no in-house course modules), interviews, question bank, proposals, thread, messages (passed through `evaluateMessagePolicy()`), `do_not_match`, and hash-chained `audit_events`.
 - `scripts/reset-demo.mjs`
   - **Requires explicit confirmation flag:** `CONFIRM_DEMO_RESET=1`.
   - Deletes **only** records belonging to the deterministic demo UUID set in reverse FK order (respecting `audit_events` immutability — either keeps demo audit history clearly marked or resets in a dedicated non-production Supabase branch/project).

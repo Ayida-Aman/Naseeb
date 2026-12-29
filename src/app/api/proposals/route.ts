@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   apiError,
   canCreateProposal,
+  computePayloadFingerprint,
   extractIdempotencyKey,
   resolveActorContext,
   toSafeProposalProjection,
@@ -14,6 +15,11 @@ import {
   resolvePersistenceMode,
   type SupabaseLikeClient,
 } from "@/lib/server/store";
+import {
+  checkDbIdempotency,
+  fetchAuthorizedSnapshot,
+  saveDbIdempotency,
+} from "@/lib/server/supabase-queries";
 import {
   createSupabaseServerClient,
   createSupabaseServiceClient,
@@ -40,22 +46,13 @@ export async function GET(request: NextRequest) {
     const client = await createSupabaseServerClient();
     const service = createSupabaseServiceClient();
     if (client) {
-      const adapter = new SupabaseNaseebStore(
-        client as unknown as SupabaseLikeClient,
-        service as unknown as SupabaseLikeClient | null,
-      );
-      const proposals = (await adapter.listProposalsForActor()).map(
-        toSafeProposalProjection,
-      );
+      const snapshot = await fetchAuthorizedSnapshot(client, service, actorRes.actor);
       return NextResponse.json(
         {
           source: actorRes.source,
           persistence: "supabase",
           actor: actorRes.actor,
-          proposals,
-          threads: [],
-          messages: [],
-          audit: { count: 0, latestHash: null, valid: true },
+          ...snapshot,
         },
         {
           status: 200,
@@ -112,6 +109,33 @@ export async function POST(request: NextRequest) {
 
   const mode = resolvePersistenceMode(actorRes.source);
   if (mode === "supabase") {
+    const service = createSupabaseServiceClient();
+    const client = await createSupabaseServerClient();
+    const fingerprint = computePayloadFingerprint(body);
+
+    const idemCheck = await checkDbIdempotency(service, idemRes.key, fingerprint);
+    if (idemCheck.hit) {
+      if (idemCheck.conflict) {
+        const err = apiError(
+          409,
+          "CONFLICT_IDEMPOTENCY_MISMATCH",
+          "Idempotency-Key was already used with a different request payload.",
+        );
+        return NextResponse.json(err.body, {
+          status: err.status,
+          headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
+        });
+      }
+      return NextResponse.json(idemCheck.body, {
+        status: idemCheck.status,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Store-Mode": mode,
+          "X-Idempotency-Replayed": "true",
+        },
+      });
+    }
+
     if (!canCreateProposal(actorRes.actor)) {
       const err = apiError(
         403,
@@ -150,8 +174,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const client = await createSupabaseServerClient();
-    const service = createSupabaseServiceClient();
     if (client) {
       const adapter = new SupabaseNaseebStore(
         client as unknown as SupabaseLikeClient,
@@ -168,6 +190,14 @@ export async function POST(request: NextRequest) {
       });
       if (!created.ok) {
         const err = apiError(created.status, created.code, created.message);
+        await saveDbIdempotency(service, {
+          idempotencyKey: idemRes.key,
+          actorId: actorRes.actor.id,
+          actionType: "create_proposal",
+          fingerprint,
+          statusCode: err.status,
+          responseBody: err.body as unknown as Record<string, unknown>,
+        });
         return NextResponse.json(err.body, {
           status: err.status,
           headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
@@ -184,21 +214,30 @@ export async function POST(request: NextRequest) {
         createdAt: createdAt.toISOString(),
       });
 
-      return NextResponse.json(
-        {
-          persistence: "supabase",
-          proposal: toSafeProposalProjection(created.proposal),
-          auditEventHash: auditRes.ok ? auditRes.event.eventHash : null,
+      const responseBody = {
+        persistence: "supabase",
+        proposal: toSafeProposalProjection(created.proposal),
+        auditEventHash: auditRes.ok ? auditRes.event.eventHash : null,
+      };
+      await saveDbIdempotency(service, {
+        idempotencyKey: idemRes.key,
+        actorId: actorRes.actor.id,
+        actionType: "create_proposal",
+        fingerprint,
+        statusCode: 201,
+        responseBody,
+        entityId: created.proposal.id,
+      });
+
+      return NextResponse.json(responseBody, {
+        status: 201,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Auth-Source": actorRes.source,
+          "X-Store-Mode": mode,
+          "X-Idempotency-Replayed": "false",
         },
-        {
-          status: 201,
-          headers: {
-            "Cache-Control": "no-store",
-            "X-Auth-Source": actorRes.source,
-            "X-Store-Mode": mode,
-          },
-        },
-      );
+      });
     }
   }
 

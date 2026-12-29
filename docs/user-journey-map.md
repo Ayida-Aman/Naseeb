@@ -10,7 +10,7 @@
 | Stage | Name | Primary Roles | Gate to Advance |
 | --- | --- | --- | --- |
 | 1 | **Join** | Seeker (M/F), Wali | Verified account + role + prototype ID check submitted |
-| 2 | **Prepare** | Seeker (M/F) | Marriage prep modules complete + quiz passed + pledge accepted |
+| 2 | **Prepare** | Seeker (M/F), Ustadh / Ustadhah, Admin | **Three-Path System:** Certificate manually approved **OR** Knowledge Check manually passed (never auto-approved) |
 | 3 | **Profile** | Seeker (M/F), Wali | Complete profile + wali linked & verified (gate: `LOCKED_NO_WALI` until satisfied) |
 | 4 | **Meet Ustadh** | Ustadh / Ustadhah, Seeker | Scholar interview completed & seeker marked eligible (`ready_for_match`) |
 | 5 | **Proposal** | Ustadh + Ustadhah, Both Seekers | Explainable shortlist → scholar picks → **dual scholar approval** → **independent consent from both seekers** (72h window) |
@@ -39,19 +39,28 @@
   - Duplicate/weak email or password → Supabase Auth error shown inline.
   - Unauthenticated mutation → `401 UNAUTHORIZED` in production.
 
-### Stage 2 — Prepare (Marriage Preparation Course & Assessment)
-- **Initiator:** Male or Female Seeker.
-- **What User Sees:** `/course` with modular lessons (English primary, Amharic-ready keys; PDF notes Amharic, Afaan Oromoo, Arabic, English), progress bar (`tabular-nums`), short quiz per module, and readiness pledge.
-- **Information Provided:** Lesson completion clicks, quiz answers, signed prep pledge acceptance.
-- **Database Changes (Target):**
-  - `course_progress` upsert per `(profile_id, module_id)`.
-  - `course_assessments` insert with server-graded pass/fail.
-  - `profiles.course_completed_at` & `profiles.pledge_accepted_at` set when all required modules pass.
-  - `audit_events` appends `COURSE_COMPLETED`.
-- **API Endpoint (Planned):** `GET /api/course`, `POST /api/course/modules/[id]/complete`, `POST /api/course/assessments/[id]/submit`. *(Current status: MISSING.)*
-- **Permissions Required:** Authenticated `seeker` owning the progress rows.
-- **Next Step:** Unlocks Stage 3 profile submission for matching eligibility.
-- **Failure Paths:** Quiz not passed → retry allowed with explanation; user stays in Stage 2 until passing score met.
+### Stage 2 — Prepare (Three-Path Preparation & Verification System)
+- **Official Product Direction:** **No in-house video course, lesson system, or quiz platform.** Seekers choose one of three paths on `/prepare`:
+  1. **Path 1 — Upload an Existing Certificate:** For seekers who already completed Zad Academy or another recognized marriage/Islamic course. Submit institution/course name, optional certificate number, issuance/completion date, and file (PDF/JPEG/PNG/WebP) uploaded to a **private Supabase Storage bucket (`prep-certificates`)**. Approval is **never automatic** — an authorized scholar or admin manually approves or rejects with a recorded reason.
+  2. **Path 2 — Complete an External Course:** For seekers who have not yet studied marriage preparation. Features **Zad Academy** (`https://zad-academy.com`) and makes clear that other recognized courses are welcome (**no official partnership implied**). Seekers return afterward to upload a certificate (Path 1) or request a knowledge check (Path 3).
+  3. **Path 3 — Request a Knowledge Check:** For seekers with prior knowledge but no certificate. Seeker requests an assessment (choosing a known scholar or requesting assignment), respecting **same-gender scholar assignment** (male → Ustadh, female → Ustadhah). The scholar reviews, schedules, and manually records **pass/fail** and feedback. Passing verifies preparation; failing directs the seeker to external learning options and allows reassessment after a defined waiting period.
+- **Initiator:** Male or Female Seeker initiates; Ustadh / Ustadhah / Admin reviews & records outcomes.
+- **Database Changes (Target — `0007_three_path_prepare.sql`):**
+  - Path 1: `public.preparation_submissions` row (`status = 'pending_review'`, private `storage_path`) → reviewer sets `approved` or `rejected` with `review_reason`, `reviewed_by`, `reviewed_at`.
+  - Path 3: `public.knowledge_check_requests` row (`status = 'requested'`) → scholar schedules (`scheduled`) → records `passed` or `failed` with `feedback` (seeker-visible) and `scholar_private_notes` (hidden via safe view).
+  - On **approved** or **passed**: sets `profiles.preparation_method` (`'certificate' | 'knowledge_check'`), `profiles.preparation_verified_at`, and mirrors `profiles.course_completed_at` for backward compatibility.
+  - `audit_events` logs every submission, scheduling, approval, rejection, pass, and fail (reviewer, timestamp, outcome, reason).
+- **API Endpoints (Planned):** `GET /api/prepare`, `POST /api/prepare/certificate`, `POST /api/prepare/knowledge-check`, `GET /api/prepare/certificates/[id]/url` (short-lived signed URL for authorized owner/reviewer only), `POST /api/scholar/prepare/certificates/[id]/review`, `POST /api/scholar/prepare/knowledge-checks/[id]/update`.
+- **Permissions Required:**
+  - Seeker uploads/reads **only** own submissions and creates knowledge-check requests; **never** sets `approved`, `passed`, `reviewed_by`, or `preparation_verified_at`.
+  - Only authorized `ustadh`, `ustadhah`, or `admin` can review certificates, generate reviewer signed URLs, schedule assessments, and record pass/fail outcomes.
+  - Same-gender scholar enforcement on knowledge check assignments (male → `ustadh`, female → `ustadhah`).
+- **Next Step:** Only **manually approved certificate** OR **manually passed knowledge check** unlocks Stage 3 progression toward interview/matching readiness.
+- **Failure / Rejection Paths:**
+  - Rejected certificate → shows recorded reason + option to re-upload a corrected certificate (Path 1), study via external courses (Path 2), or request a knowledge check (Path 3).
+  - Failed knowledge check → shows scholar feedback, directs seeker to external learning options (Path 2), and allows reassessment later (`reassessment_allowed_after`).
+  - Unauthorized self-approval / wrong-gender scholar → `403 FORBIDDEN` / `23514`.
+  - Note: Recognition criteria for external institutions and knowledge-check assessment topics are **not** invented by engineering — they remain configurable placeholders pending qualified scholar input.
 
 ### Stage 3 — Profile (Seeker Details & Verified Wali Gate)
 - **Initiator:** Male or Female Seeker; Wali confirms link; Scholar/Admin verifies identity.

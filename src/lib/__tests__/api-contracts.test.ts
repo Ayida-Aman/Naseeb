@@ -6,6 +6,7 @@ import {
   resolveActorContext,
   resolveActorFromHeaders,
   toSafeMessageProjection,
+  validateFullOnboardingInput,
   validateProfileOnboardingInput,
   type ActorContext,
   type ProposalRecord,
@@ -340,12 +341,26 @@ describe("POST /api/proposals/[id]/decision — roles, dual approval, wali gate 
       "COOLING_OFF_REQUIRED",
     );
 
-    // Recipient accepts with verified walis -> active + thread created
-    const accepted = handleProposalDecision(
+    // Recipient accepts first -> still awaiting_response until proposer also consents
+    const firstAccept = handleProposalDecision(
       store,
       SEEKER_2,
       proposalId,
       "dec-key-0006",
+      { action: "accept" },
+    );
+    assert.equal(firstAccept.status, 200);
+    assert.equal(
+      (asRecord(firstAccept.body).proposal as ProposalRecord).status,
+      "awaiting_response",
+    );
+
+    // Proposer independently consents -> now active + thread created
+    const accepted = handleProposalDecision(
+      store,
+      SEEKER_1,
+      proposalId,
+      "dec-key-0007",
       { action: "accept" },
     );
     assert.equal(accepted.status, 200);
@@ -402,6 +417,9 @@ describe("POST /api/threads/[id]/messages — policy guard & audit wiring", () =
     });
     handleProposalDecision(store, USTADHAH, proposalId, "msg-dec-0002", {
       action: "approve_ustadhah",
+    });
+    handleProposalDecision(store, SEEKER_1, proposalId, "msg-dec-0002b", {
+      action: "accept",
     });
     const accepted = handleProposalDecision(
       store,
@@ -756,7 +774,7 @@ describe("Chunk 5 — Supabase adapter & session-first auth resolution", () => {
         };
       },
     };
-    const msgAdapter = new SupabaseNaseebStore(msgMock, auditMock);
+    const msgAdapter = new SupabaseNaseebStore(msgMock, msgMock);
     const redMsg = await msgAdapter.createMessage({
       threadId: "t-1",
       senderId: "s-1",
@@ -825,6 +843,9 @@ describe("Chunk 7 — onboarding guardrails, safe thread reads & persistence mod
     handleProposalDecision(store, USTADHAH, proposalId, "read-dec-0002", {
       action: "approve_ustadhah",
     });
+    handleProposalDecision(store, SEEKER_1, proposalId, "read-dec-0002b", {
+      action: "accept",
+    });
     const accepted = handleProposalDecision(
       store,
       SEEKER_2,
@@ -888,5 +909,51 @@ describe("Chunk 7 — onboarding guardrails, safe thread reads & persistence mod
       resolvePersistenceMode("supabase", { NODE_ENV: "test" } as NodeJS.ProcessEnv),
       "memory-demo",
     );
+  });
+
+  it("blocks header impersonation outside test/explicit flag and validates full onboarding inputs", async () => {
+    const blocked = await resolveActorContext(
+      new Headers({
+        "x-naseeb-actor-id": "admin-1",
+        "x-naseeb-actor-role": "admin",
+      }),
+      { nodeEnv: "development" },
+    );
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.equal(blocked.response.status, 401);
+    }
+
+    const forbiddenPriv = validateFullOnboardingInput({
+      displayAlias: "Dawit",
+      identityVerificationStatus: "verified",
+    });
+    assert.equal(forbiddenPriv.ok, false);
+    if (!forbiddenPriv.ok) {
+      assert.equal(forbiddenPriv.response.status, 403);
+    }
+
+    const badDob = validateFullOnboardingInput({
+      dateOfBirth: "2015-05-01",
+    });
+    assert.equal(badDob.ok, false);
+    if (!badDob.ok) {
+      assert.equal(badDob.response.status, 400);
+    }
+
+    const validPhone = validateFullOnboardingInput({
+      contactPhone: "0911 223 344",
+      gender: "male",
+      dateOfBirth: "1996-04-12",
+      neighborhood: "Megenagna",
+      preferredAgeMin: 22,
+      preferredAgeMax: 30,
+      prepPledgeAccepted: true,
+    });
+    assert.equal(validPhone.ok, true);
+    if (validPhone.ok) {
+      assert.equal(validPhone.patch.contactPhone, "+251911223344");
+      assert.equal(validPhone.patch.prepPledgeAccepted, true);
+    }
   });
 });

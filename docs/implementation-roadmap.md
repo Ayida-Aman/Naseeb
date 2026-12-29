@@ -43,37 +43,24 @@
 
 ## 3. Phased Implementation Chunks (Small, Testable, Journey-First)
 
-### Chunk 2 — Database Foundation Forward Patch (`0004_product_foundation.sql`) [RECOMMENDED NEXT]
-- **Goal:** Eliminate all live Supabase RLS/persistence blockers and add the minimum tables/columns needed for the full 8-stage journey.
-- **Key Changes:**
-  - Bind `profiles.id` safely (with `auth.users` trigger `handle_new_auth_user` creating a default `seeker` profile on signup, guarded against duplicate/privileged inserts).
-  - Add missing `profiles` columns: `gender`, `age_band`, `area`, `relocation_open`, `education`, `occupation`, `marital_status`, `has_children`, `deen_summary`, `living_plan`, `preferences` (`jsonb`), `deal_breakers` (`jsonb`), `character_references` (`jsonb`), `pledge_accepted_at`, `course_completed_at`, `interview_status`, `paused_at`.
-  - Add missing write RLS policies (strictly role-scoped, `TO authenticated`, using `private.*` helpers): `profiles` `INSERT` (self-only as `seeker`/`unverified`), `proposals` `INSERT`/`UPDATE`, `match_threads` `INSERT`/`UPDATE`, `messages` `UPDATE` (reviewer moderation status only).
-  - Move `current_actor_role()` calls inside `v_messages_safe`, `v_scholar_review_queue`, and `v_board_audit_summary` to `private.current_actor_role()` and revoke `EXECUTE` on `public.current_actor_role()` from `PUBLIC`/`anon`.
-  - Add dual-seeker consent columns on `proposals`: `proposer_accepted_at`, `recipient_accepted_at`.
-  - Add core domain tables (with RLS enabled on every table): `idempotency_keys`, `course_modules`, `course_progress`, `course_assessments`, `scholar_assignments`, `interviews`, `question_bank`, `thread_questions`, `wali_escalations`, `family_meetings`, `marriage_confirmations`, `reports`, `do_not_match`.
-  - Align `src/lib/state-machine.ts` labels with the canonical 8 stages from the PDF (and keep backward-compatible unit tests).
-- **Acceptance Test:** Run `0004` on Supabase, re-run smoke check + execute `docs/rls-negative-tests.sql` against real test JWTs.
-- **Safety Gate:** Requires `gravitas-highstakes` confirmation before applying migration to Supabase.
+### Chunk 2 — Database Foundation Forward Patch (`0004` + `0005` + `0006`) [COMPLETE & LIVE]
+- Applied `0004_product_foundation.sql`, `0005_search_path_hardening.sql`, and `0006_backfill_missing_profiles.sql` on live Supabase (`luekotqzfrpgslsoftww`). All 14 checks in `docs/rls-negative-tests.sql` passed live (rolled back). Stage labels aligned to official 8 stages.
 
-### Chunk 3 — Live Auth Refresh, Profile Bootstrap, Live Reads & Ethiopian Context
-- **Goal:** Make real Supabase Auth sessions work seamlessly end-to-end across all routes without hardcoded dev headers.
-- **Key Changes:**
-  - Read `node_modules/next/dist/docs/` `proxy.md` and add `src/proxy.ts` to refresh `@supabase/ssr` cookies.
-  - Fix `GET /api/proposals` in `supabase` mode to query real `match_threads`, `v_messages_safe`, and `audit_events` summary (no hardcoded `[]`).
-  - Persist `idempotency_keys` in Postgres inside `SupabaseNaseebStore` for all mutation routes.
-  - Insert `'allowed'`/`'redacted'` messages via server-verified service client path after `evaluateMessagePolicy()` (never weakening `messages_insert_seeker` RLS).
-  - Fix `POST /api/proposals/[id]/decision` (`supabase` mode): add `hold_for_review` branch, fix `cooling_off` without thread, enforce `canTransitionStatus` on `close_respectful`, enforce independent dual-seeker consent.
-  - Add `src/lib/ethiopia.ts` (Addis neighborhoods, `+251` validation, `en`/`am` copy helper) and full Seeker/Wali onboarding UI (expanding existing `/seeker` & `/wali`, preserving `tokens.css`).
-  - Remove hardcoded `x-naseeb-actor-*` headers when signed in (keep dev-only fallback clearly isolated).
+### Chunk 3 — Live Auth, Multi-Step Onboarding & 6 Role Workspaces [COMPLETE — BROWSER QA PENDING]
+- Implemented `/auth`, `/auth/reset`, `src/proxy.ts`, `/onboarding` (5-step wizard), real `/api/workspace`, `/api/wali/links/[id]`, live `GET /api/proposals`, persistent `idempotency_keys`, dual-seeker consent, privileged clean/redacted message inserts, and header-impersonation removal. All 6 role workspaces live (`/seeker`, `/wali`, `/scholar`, `/admin`, `/closure`).
 
-### Chunk 4 — Marriage Preparation Course (`/course`)
-- **Goal:** Complete Stage 2 (Prepare) with persistent progress and quiz gating.
-- **Key Changes:**
-  - Seed draft/proposed modules (clearly labeled pending scholar review) in `course_modules` + quiz items.
-  - Add `/api/course` read/complete/submit routes.
-  - Build `/course` page reusing existing editorial card/rail styling (`src/styles/tokens.css`).
-  - Gate Stage 4 interview readiness / matching pool on `course_completed_at` and `pledge_accepted_at`.
+### Chunk 4 — Stage 2: Three-Path Preparation & Verification System (`/prepare`) [PROPOSED NEXT — REPLACES IN-HOUSE COURSE]
+- **Official Pivot:** No in-house video course, lessons, or quiz engine. Existing `course_*` tables from `0004` remain untouched/dormant (no destructive drops).
+- **Additive Migration `0007_three_path_prepare.sql`:**
+  - `public.preparation_submissions` (Path 1 certificate metadata, private storage path, manual review fields).
+  - `public.knowledge_check_requests` (Path 3 request, same-gender scholar assignment trigger, scheduling, pass/fail, seeker-visible feedback vs scholar-private notes, reassessment date).
+  - Minimal `profiles` additions: `preparation_method` (`'certificate' | 'knowledge_check'`), `preparation_verified_at` (mirrors `course_completed_at` for compatibility).
+  - Private Supabase Storage bucket `prep-certificates` (`public = false`, 10 MB limit, PDF/JPEG/PNG/WebP allowlist) with strict `<seeker_id>/...` `storage.objects` RLS policies.
+- **UI & APIs:**
+  - `/prepare` hub (Path 1 upload + status, Path 2 external courses featuring Zad Academy `https://zad-academy.com` with no official partnership implied, Path 3 knowledge check request + status).
+  - Scholar/Admin review queue inside `/scholar` (and oversight read in `/admin`): signed URL viewer, manual approve/reject with reason, knowledge check schedule & pass/fail recording.
+  - All transitions logged in `audit_events` (`CERT_SUBMITTED`, `CERT_APPROVED`, `CERT_REJECTED`, `KNOWLEDGE_CHECK_REQUESTED`, `KNOWLEDGE_CHECK_SCHEDULED`, `KNOWLEDGE_CHECK_PASSED`, `KNOWLEDGE_CHECK_FAILED`).
+  - Gate Stage 3 readiness progression strictly on approved certificate OR passed knowledge check.
 
 ### Chunk 5 — Scholar Assignment, Interviews & Explainable Matching Desk
 - **Goal:** Complete Stage 4 (Meet Ustadh) and the scholar-assisted Stage 5 shortlist.

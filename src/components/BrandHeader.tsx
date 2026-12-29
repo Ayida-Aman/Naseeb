@@ -1,7 +1,34 @@
+"use client";
+
 import Link from "next/link";
-import { DemoSwitcher } from "@/components/DemoSwitcher";
+import { useEffect, useState } from "react";
+import { getRoleHomePath } from "@/lib/ethiopia";
+
+interface HeaderSession {
+  authenticated: boolean;
+  actor: { id: string; role: string } | null;
+}
 
 export function BrandHeader() {
+  const [session, setSession] = useState<HeaderSession | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: HeaderSession | null) => {
+        if (!active || !data) return;
+        setSession(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isAuthed = Boolean(session?.authenticated && session.actor);
+  const homeHref = session?.actor ? getRoleHomePath(session.actor.role) : "/seeker";
+
   return (
     <header className="brand-header">
       <div className="wrap brand-header__inner">
@@ -29,10 +56,27 @@ export function BrandHeader() {
           <Link href="/#principles" className="brand-header__anchor">
             Principles
           </Link>
-          <DemoSwitcher />
-          <Link href="/seeker" className="cta cta--sm">
-            Preview Shells
-          </Link>
+          {isAuthed && session?.actor ? (
+            <>
+              {session.actor.role === "seeker" && (
+                <>
+                  <Link href="/prepare" className="brand-header__anchor">
+                    Prepare
+                  </Link>
+                  <Link href="/onboarding" className="brand-header__anchor">
+                    Onboarding
+                  </Link>
+                </>
+              )}
+              <Link href={homeHref} className="cta cta--sm">
+                My Workspace
+              </Link>
+            </>
+          ) : (
+            <Link href="/auth" className="cta cta--sm">
+              Sign in
+            </Link>
+          )}
         </div>
       </div>
     </header>

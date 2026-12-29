@@ -1,7 +1,7 @@
 # Find Your Naseeb — Implementation Audit & Feature Matrix
 
-> **Audit Scope:** Master Implementation Prompt — Chunk 1 baseline + Chunk 2 live database foundation applied & verified.
-> **Status:** Migration `0004_product_foundation.sql` applied live on Supabase (`luekotqzfrpgslsoftww`, 27 base tables, 9 views, 0 tables without RLS). All 14 checks in `docs/rls-negative-tests.sql` passed live (rolled back cleanly). Stage labels aligned to the official 8-stage journey across `states.ts`, `state-machine.ts`, `JourneyRail.tsx`, `JourneyStageGrid.tsx`, and workspace pages.
+> **Audit Scope:** Master Implementation Prompt — updated through **Chunk 3 + `0004`/`0005`/`0006` + Stage 2 Three-Path Pivot**.
+> **Status:** Migrations `0004_product_foundation.sql`, `0005_search_path_hardening.sql`, and `0006_backfill_missing_profiles.sql` applied live on Supabase (`luekotqzfrpgslsoftww`, 27 base tables, 9 views, 0 tables without RLS, `missing_profiles = 0`). All 14 checks in `docs/rls-negative-tests.sql` passed live (rolled back). Stage labels aligned to the official 8-stage journey. **Stage 2 Pivot:** In-house course/quiz system replaced by the **Three-Path Preparation & Verification System** (Certificate Upload, External Course e.g. Zad Academy, Scholar Knowledge Check).
 > **Religious Review Note:** This is a hackathon prototype. All proposed religious rulings, course content, policies, and hadith references are draft product content pending qualified scholar review. The platform is **not** Sharia-certified or officially scholar-approved.
 > **Identity Verification Note:** Third-party Ethiopian ID verification (e.g., Fayda / eKYC) is **not** integrated. Any ID verification workflow must be labeled as a prototype / manual review workflow.
 
@@ -11,13 +11,13 @@
 
 | Check | Status | Notes |
 | --- | --- | --- |
-| `npm run typecheck` (`tsc --noEmit`) | PASS (exit `0`) | Verified prior to writing this audit (`task-478`). |
-| `npm run lint` (`eslint`) | PASS (exit `0`) | Verified (`task-478`). |
-| Unit tests (compiled via `tsc` scratch dir + `node --test`) | PASS (exit `0`, **42/42 passed, 14 suites**, `644.2702ms`) | No `npm test` script in `package.json`. Tests run against `InMemoryNaseebStore` and mock `SupabaseLikeClient`, **not** live Postgres. |
-| `npm run build` (Next.js 16.5.3 Turbopack) | PASS (exit `0`) | 7 static routes + 9 dynamic API routes compiled cleanly. |
-| Live read-only smoke check (`RUN_SUPABASE_SMOKE=1 node scripts/verify-supabase-smoke.mjs`) | PASS (exit `0`) | All 5 tables + 3 views returned `HTTP 200 (rows=0)` via publishable key; `secret:audit_events` returned `HTTP 200 (rows=0)`. |
-| `docs/rls-negative-tests.sql` live execution | **NOT RUN** | File exists but has not been executed against live authenticated Supabase roles. |
-| Interactive browser click-through | **NOT RUN** | Chrome DevTools was not attached during this audit. UI assessments below are grounded in static code reading, build output, and unit tests. |
+| `npm run typecheck` (`tsc --noEmit`) | PASS (exit `0`) | Verified after Chunk 3 + `0006` self-heal (`task-746`). |
+| `npm run lint` (`eslint`) | PASS (exit `0`) | 0 errors, 0 warnings (`task-746`). |
+| Unit tests (compiled via `tsc` scratch dir + `node --test`) | PASS (exit `0`, **44/44 passed, 14 suites**, `402.1613ms`) | Tests run against `InMemoryNaseebStore` and mock `SupabaseLikeClient` (`task-721`). |
+| `npm run build` (Next.js 16.5.3 Turbopack) | PASS (exit `0`) | 11 static routes + 11 dynamic API routes + `ƒ Proxy (Middleware)` (`task-721`). |
+| Live read-only smoke check (`RUN_SUPABASE_SMOKE=1 node scripts/verify-supabase-smoke.mjs`) | PASS (exit `0`) | Tables/views `HTTP 200 (rows=0)`; `publishable:v_messages_safe` `HTTP 401` (fail-closed as expected). |
+| `docs/rls-negative-tests.sql` live execution | PASS (exit `0`) | All 14 checks passed live in `BEGIN ... ROLLBACK` (`task-726`). |
+| Interactive browser click-through | **PENDING** | User confirmed login/onboarding hit pre-`0004` missing profile `401` (now fixed by `0006` + self-heal). Full 6-role browser QA still pending. |
 
 ### Stack Discrepancy (Verified on Disk)
 - **CSS Framework:** The Master Prompt assumes Tailwind CSS, but **Tailwind CSS is NOT installed** (`package.json`, no `tailwind.config.*`, no `postcss.config.*`). All styling lives in `src/styles/tokens.css` (custom CSS properties + component classes, `#F7F5F0` off-white canvas, `#3E685B` / `#2C5247` Sakina green accents, `#0C1C17` dark surfaces, `Fraunces` + `Plus Jakarta Sans`). **Do not install Tailwind or replace `src/styles/tokens.css`.**
@@ -55,10 +55,10 @@
 | Feature | Status | Existing Location | Missing Functionality | DB Integration | Dependencies | Priority |
 | --- | --- | --- | --- | --- | --- | --- |
 | Seeker dashboard | PARTIAL | `src/app/seeker/page.tsx`, `src/app/api/proposals/route.ts` | Shows onboarding alias/wali + single latest proposal & thread. In live `supabase` mode, `GET /api/proposals` hardcodes `threads: []`, `messages: []`, `audit: { count: 0, latestHash: null, valid: true }`. No 8-stage progress indicator (uses `01`–`06` `JourneyRail`). | `proposals`, `match_threads`, `messages` exist; live reads incomplete. | Fix `GET /api/proposals` + align Stage 1–8 | P0 |
-| Course modules | MISSING | None | No `/course` route, no module reader, no multilingual content (EN/AM/OM/AR). | No `course_modules` table. | Migration `0004` + `/course` route | P1 |
-| Course progress | MISSING | None | No per-seeker lesson tracking or resume state. | No `course_progress` table. | `course_modules` | P1 |
-| Quizzes & assessments | MISSING | None | No quiz UI, answer checking, or passing score gate. | No `course_assessments` table. | `course_modules` | P1 |
-| Course completion | MISSING | None | No completion record, certificate/badge, or Stage 2 → Stage 3 gate check. | No `course_completed_at` on `profiles`. | Course assessments | P1 |
+| Path 1: Certificate upload & manual review | MISSING (NEW STAGE 2) | None | Private Supabase Storage bucket (`prep-certificates`), upload form (institution, course name, optional cert number, date, file), status tracking, manual scholar/admin approve/reject with reason & audit trail. | New table `preparation_submissions` + private Storage bucket + RLS policies (`0007`). | `0007_three_path_prepare.sql` | P0 |
+| Path 2: External course directory | MISSING (NEW STAGE 2) | None | External learning options featuring Zad Academy (`https://zad-academy.com`) and other recognized courses (**no official partnership implied**); return path to Path 1 or Path 3. | None (static/curated external link guidance, pending scholar review). | `/prepare` page | P0 |
+| Path 3: Knowledge check request & assessment | MISSING (NEW STAGE 2) | None | Seeker request (known scholar or assignment), same-gender scholar assignment, scheduling, manual pass/fail + feedback by authorized scholar, reassessment cooldown on fail. | New table `knowledge_check_requests` (reuses `scholar_assignments` gender rule & `audit_events`). | `0007_three_path_prepare.sql` | P0 |
+| ~~In-house course modules / lessons / quizzes~~ | **DEPRECATED (REPLACED)** | Tables created in `0004` (`course_modules`, `course_lessons`, `course_quiz_questions`, `course_quiz_options`, `course_progress`, `course_quiz_attempts`, `v_course_quiz_options_safe`) | **Do NOT build or drop destructively.** Kept dormant in DB to avoid destructive migrations. Replaced by the Three-Path Preparation & Verification System above. | Leave intact/unused. | None | N/A |
 | Profile creation | PARTIAL | `src/app/seeker/page.tsx`, `src/app/api/profile/route.ts` | Only sets `display_alias` and `wali_id`. Missing `gender`, age/DOB, Addis Ababa neighborhood, relocation, education, occupation, marital status, children, religious practice summary, living plan, preferences, deal-breakers, references, pledge. | `profiles` has minimal fields only; missing `INSERT` RLS policy & auth bootstrap. | `0004` migration + `/profile` or expanded `/seeker` | P0 |
 | Profile editing | PARTIAL | `src/app/seeker/page.tsx`, `src/app/api/profile/route.ts` | Editing only alias + waliId works in memory; in Supabase mode `upsertOwnOnboardingProfile` fails if no row exists (`INSERT` policy missing). No pause/visibility toggle. | Same as above. | `0004` migration | P0 |
 | Wali registration (link) | PARTIAL | `src/app/seeker/page.tsx`, `src/app/api/profile/route.ts` | Seeker pastes a raw UUID (`waliId`); no invite token/email/phone flow (`+251`), no pending-wali consent confirmation, no lookup of wali name/alias. | `profiles.wali_id` FK + trigger `fn_profiles_validate_wali` exist (`0001`). | Invite/link flow table or endpoint | P0 |

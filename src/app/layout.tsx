@@ -74,9 +74,11 @@ export default function RootLayout({
             </span>
             <nav className="site-footer__links" aria-label="Footer navigation">
               <Link href="/">Overview</Link>
+              <Link href="/auth">Sign in</Link>
               <Link href="/seeker">Seeker</Link>
               <Link href="/wali">Wali</Link>
               <Link href="/scholar">Scholar</Link>
+              <Link href="/admin">Admin</Link>
               <Link href="/closure">Closure</Link>
             </nav>
             <span>Draft specification &middot; Non-fatwa concept</span>

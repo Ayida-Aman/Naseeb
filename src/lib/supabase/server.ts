@@ -94,7 +94,60 @@ export async function resolveSupabaseSessionActor(): Promise<ActorContext | null
       .eq("id", userData.user.id)
       .maybeSingle();
 
-    if (profileError || !profile || typeof profile.role !== "string") {
+    if (profileError) {
+      return null;
+    }
+
+    // Self-heal pre-trigger Auth users who have a valid session but no profiles row yet.
+    // Strictly creates a safe default unverified 'seeker' — never trusts role/verification metadata.
+    if (!profile) {
+      const service = createSupabaseServiceClient();
+      if (!service) {
+        return null;
+      }
+
+      const meta = (userData.user.user_metadata ?? {}) as Record<string, unknown>;
+      const rawAlias =
+        typeof meta.display_alias === "string"
+          ? meta.display_alias
+          : typeof meta.display_name === "string"
+            ? meta.display_name
+            : (userData.user.email?.split("@")[0] ?? "New Seeker");
+      const trimmedAlias = rawAlias.trim().slice(0, 64);
+      const displayAlias = trimmedAlias.length >= 2 ? trimmedAlias : "New Seeker";
+      const rawGender =
+        typeof meta.gender === "string" ? meta.gender.trim().toLowerCase() : "";
+      const gender =
+        rawGender === "male" || rawGender === "female" ? rawGender : null;
+
+      const { data: created, error: createErr } = await service
+        .from("profiles")
+        .upsert(
+          {
+            id: userData.user.id,
+            role: "seeker",
+            display_alias: displayAlias,
+            contact_email: userData.user.email ?? null,
+            gender,
+            verification_status: "unverified",
+            identity_verification_status: "unverified",
+            photo_approved: false,
+            wali_id: null,
+            assigned_scholar_id: null,
+          },
+          { onConflict: "id" },
+        )
+        .select("id, role")
+        .single();
+
+      if (createErr || !created || typeof created.role !== "string" || !isActorRole(created.role)) {
+        return null;
+      }
+
+      return { id: String(created.id).trim(), role: created.role };
+    }
+
+    if (typeof profile.role !== "string") {
       return null;
     }
 

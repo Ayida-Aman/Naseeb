@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 export const JOURNEY_STAGES = [
   { num: "01", label: "Join", anchorId: "stage-01", href: "/#stage-01" },
-  { num: "02", label: "Prepare", anchorId: "stage-02", href: "/#stage-02" },
+  { num: "02", label: "Prepare", anchorId: "stage-02", href: "/prepare" },
   { num: "03", label: "Profile", anchorId: "stage-03", href: "/seeker" },
   { num: "04", label: "Meet Ustadh", anchorId: "stage-04", href: "/scholar" },
   { num: "05", label: "Proposal", anchorId: "stage-05", href: "/scholar" },

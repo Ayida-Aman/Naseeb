@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { canonicalizeJson } from "../audit";
+import {
+  isAdultDateOfBirth,
+  normalizeEthiopianPhone,
+} from "../ethiopia";
 import type { JourneyStage } from "../state-machine";
 import type { NaseebStatus } from "../states";
 
@@ -78,6 +82,8 @@ export interface ProposalRecord {
   expiresAt: string;
   pairUstadhApproved: boolean;
   pairUstadhahApproved: boolean;
+  proposerAcceptedAt?: string | null;
+  recipientAcceptedAt?: string | null;
   privateDeclineReason: string | null;
   createdAt: string;
 }
@@ -122,6 +128,8 @@ export interface SafeProposalProjection {
   expiresAt: string;
   pairUstadhApproved: boolean;
   pairUstadhahApproved: boolean;
+  proposerAcceptedAt: string | null;
+  recipientAcceptedAt: string | null;
   createdAt: string;
 }
 
@@ -133,6 +141,76 @@ export interface ProfileOnboardingRequest {
   role?: unknown;
   verificationStatus?: unknown;
   photoApproved?: unknown;
+}
+
+export interface FullOnboardingProfile {
+  id: string;
+  role: ActorRole;
+  displayAlias: string;
+  gender: "male" | "female" | null;
+  dateOfBirth: string | null;
+  contactPhone: string | null;
+  country: string;
+  city: string;
+  neighborhood: string | null;
+  relocationOpen: boolean;
+  education: string | null;
+  occupation: string | null;
+  languages: string[];
+  maritalStatus: "never_married" | "divorced" | "widowed" | null;
+  hasChildren: boolean;
+  childrenCount: number;
+  preferredAgeMin: number | null;
+  preferredAgeMax: number | null;
+  preferredEducation: string | null;
+  preferredLocations: string[];
+  religiousOutlook: string | null;
+  livingPlan: string | null;
+  maritalStatusPreferences: string[];
+  childrenPreference: "open" | "yes" | "no" | "discuss" | null;
+  lifestylePreferences: Record<string, string>;
+  dealBreakers: string[];
+  verificationStatus: ProfileRecord["verificationStatus"];
+  identityVerificationStatus: ProfileRecord["verificationStatus"];
+  photoApproved: boolean;
+  waliId: string | null;
+  waliRelationship: string | null;
+  waliVerifiedAt: string | null;
+  assignedScholarId: string | null;
+  courseCompletedAt: string | null;
+  pledgeAcceptedAt: string | null;
+  interviewStatus: string;
+  interviewCompletedAt: string | null;
+  readyForMatchAt: string | null;
+}
+
+export interface FullOnboardingPatch {
+  displayAlias?: string;
+  gender?: "male" | "female" | null;
+  dateOfBirth?: string | null;
+  contactPhone?: string | null;
+  country?: string;
+  city?: string;
+  neighborhood?: string | null;
+  relocationOpen?: boolean;
+  education?: string | null;
+  occupation?: string | null;
+  languages?: string[];
+  maritalStatus?: "never_married" | "divorced" | "widowed" | null;
+  hasChildren?: boolean;
+  childrenCount?: number;
+  preferredAgeMin?: number | null;
+  preferredAgeMax?: number | null;
+  preferredEducation?: string | null;
+  preferredLocations?: string[];
+  religiousOutlook?: string | null;
+  livingPlan?: string | null;
+  maritalStatusPreferences?: string[];
+  childrenPreference?: "open" | "yes" | "no" | "discuss" | null;
+  lifestylePreferences?: Record<string, string>;
+  dealBreakers?: string[];
+  waliRelationship?: string | null;
+  prepPledgeAccepted?: boolean;
 }
 
 export interface SafeOwnProfileProjection {
@@ -296,7 +374,10 @@ export async function resolveActorContext(
   }
 
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
-  if (nodeEnv === "production") {
+  const allowHeaderStub =
+    nodeEnv === "test" || process.env.ALLOW_DEV_HEADER_STUB === "1";
+
+  if (nodeEnv === "production" || !allowHeaderStub) {
     return {
       ok: false,
       response: apiError(
@@ -336,7 +417,10 @@ export function canDecideProposal(
       return actor.role === "ustadhah" || actor.role === "admin";
     case "accept":
     case "decline":
-      return actor.role === "seeker" && actor.id === proposal.recipientId;
+      return (
+        actor.role === "seeker" &&
+        (actor.id === proposal.proposerId || actor.id === proposal.recipientId)
+      );
     case "hold_for_review":
       return (
         actor.role === "ustadh" ||
@@ -475,6 +559,285 @@ export function validateProfileOnboardingInput(
   return { ok: true, displayAlias, waliId, hasWaliField };
 }
 
+const FORBIDDEN_PRIVILEGE_KEYS = new Set([
+  "role",
+  "verificationStatus",
+  "verification_status",
+  "identityVerificationStatus",
+  "identity_verification_status",
+  "identityVerifiedAt",
+  "identity_verified_at",
+  "photoApproved",
+  "photo_approved",
+  "assignedScholarId",
+  "assigned_scholar_id",
+  "courseCompletedAt",
+  "course_completed_at",
+  "interviewCompletedAt",
+  "interview_completed_at",
+  "readyForMatchAt",
+  "ready_for_match_at",
+  "waliVerifiedAt",
+  "wali_verified_at",
+]);
+
+function cleanStringArray(value: unknown, maxItems = 12, maxLen = 64): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > maxLen) return null;
+    if (!out.includes(trimmed)) out.push(trimmed);
+    if (out.length > maxItems) return null;
+  }
+  return out;
+}
+
+export function validateFullOnboardingInput(
+  rawBody: unknown,
+):
+  | { ok: true; patch: FullOnboardingPatch }
+  | { ok: false; response: ServiceResponse<ApiErrorBody> } {
+  if (typeof rawBody !== "object" || rawBody === null || Array.isArray(rawBody)) {
+    return {
+      ok: false,
+      response: apiError(400, "BAD_REQUEST", "Request body must be a JSON object."),
+    };
+  }
+
+  const body = rawBody as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    if (FORBIDDEN_PRIVILEGE_KEYS.has(key)) {
+      return {
+        ok: false,
+        response: apiError(
+          403,
+          "FORBIDDEN",
+          "Role, verification status, photo approval, and scholar assignment are server/scholar-governed.",
+        ),
+      };
+    }
+  }
+
+  const patch: FullOnboardingPatch = {};
+
+  if ("displayAlias" in body) {
+    if (typeof body.displayAlias !== "string") {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "displayAlias must be a string.") };
+    }
+    const trimmed = body.displayAlias.trim();
+    if (trimmed.length < 2 || trimmed.length > 64) {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "displayAlias must be 2 to 64 characters.") };
+    }
+    patch.displayAlias = trimmed;
+  }
+
+  if ("gender" in body) {
+    if (body.gender === null || body.gender === "") {
+      patch.gender = null;
+    } else if (body.gender === "male" || body.gender === "female") {
+      patch.gender = body.gender;
+    } else {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "gender must be male or female.") };
+    }
+  }
+
+  if ("dateOfBirth" in body) {
+    if (body.dateOfBirth === null || body.dateOfBirth === "") {
+      patch.dateOfBirth = null;
+    } else if (typeof body.dateOfBirth === "string" && isAdultDateOfBirth(body.dateOfBirth.trim())) {
+      patch.dateOfBirth = body.dateOfBirth.trim();
+    } else {
+      return {
+        ok: false,
+        response: apiError(
+          400,
+          "BAD_REQUEST",
+          "You must provide a valid date of birth confirming you are at least 18 years old.",
+        ),
+      };
+    }
+  }
+
+  if ("contactPhone" in body) {
+    if (body.contactPhone === null || body.contactPhone === "") {
+      patch.contactPhone = null;
+    } else if (typeof body.contactPhone === "string") {
+      const normalized = normalizeEthiopianPhone(body.contactPhone);
+      if (!normalized) {
+        return {
+          ok: false,
+          response: apiError(
+            400,
+            "BAD_REQUEST",
+            "Enter a valid Ethiopian mobile number (+251 9XX XXX XXX or 09/07 format).",
+          ),
+        };
+      }
+      patch.contactPhone = normalized;
+    } else {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "contactPhone must be a string.") };
+    }
+  }
+
+  for (const field of [
+    "country",
+    "city",
+    "neighborhood",
+    "education",
+    "occupation",
+    "preferredEducation",
+    "religiousOutlook",
+    "livingPlan",
+    "waliRelationship",
+  ] as const) {
+    if (field in body) {
+      const val = body[field];
+      if (val === null || val === "") {
+        if (field === "country") patch.country = "Ethiopia";
+        else if (field === "city") patch.city = "Addis Ababa";
+        else patch[field] = null;
+      } else if (typeof val === "string") {
+        const trimmed = val.trim();
+        const maxLen = field === "religiousOutlook" || field === "livingPlan" ? 600 : 120;
+        if (trimmed.length > maxLen) {
+          return { ok: false, response: apiError(400, "BAD_REQUEST", `${field} is too long.`) };
+        }
+        if (field === "country") patch.country = trimmed;
+        else if (field === "city") patch.city = trimmed;
+        else patch[field] = trimmed;
+      } else {
+        return { ok: false, response: apiError(400, "BAD_REQUEST", `${field} must be a string.`) };
+      }
+    }
+  }
+
+  if ("relocationOpen" in body && typeof body.relocationOpen === "boolean") {
+    patch.relocationOpen = body.relocationOpen;
+  }
+
+  if ("maritalStatus" in body) {
+    if (body.maritalStatus === null || body.maritalStatus === "") {
+      patch.maritalStatus = null;
+    } else if (
+      body.maritalStatus === "never_married" ||
+      body.maritalStatus === "divorced" ||
+      body.maritalStatus === "widowed"
+    ) {
+      patch.maritalStatus = body.maritalStatus;
+    } else {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "Invalid maritalStatus.") };
+    }
+  }
+
+  if ("hasChildren" in body && typeof body.hasChildren === "boolean") {
+    patch.hasChildren = body.hasChildren;
+  }
+
+  if ("childrenCount" in body) {
+    const n = Number(body.childrenCount);
+    if (!Number.isInteger(n) || n < 0 || n > 20) {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "childrenCount must be between 0 and 20.") };
+    }
+    patch.childrenCount = n;
+  }
+
+  if ("preferredAgeMin" in body) {
+    if (body.preferredAgeMin === null || body.preferredAgeMin === "") {
+      patch.preferredAgeMin = null;
+    } else {
+      const n = Number(body.preferredAgeMin);
+      if (!Number.isInteger(n) || n < 18 || n > 99) {
+        return { ok: false, response: apiError(400, "BAD_REQUEST", "preferredAgeMin must be 18 to 99.") };
+      }
+      patch.preferredAgeMin = n;
+    }
+  }
+
+  if ("preferredAgeMax" in body) {
+    if (body.preferredAgeMax === null || body.preferredAgeMax === "") {
+      patch.preferredAgeMax = null;
+    } else {
+      const n = Number(body.preferredAgeMax);
+      if (!Number.isInteger(n) || n < 18 || n > 99) {
+        return { ok: false, response: apiError(400, "BAD_REQUEST", "preferredAgeMax must be 18 to 99.") };
+      }
+      patch.preferredAgeMax = n;
+    }
+  }
+
+  if (
+    patch.preferredAgeMin != null &&
+    patch.preferredAgeMax != null &&
+    patch.preferredAgeMin > patch.preferredAgeMax
+  ) {
+    return {
+      ok: false,
+      response: apiError(
+        400,
+        "BAD_REQUEST",
+        "Minimum preferred age cannot exceed maximum preferred age.",
+      ),
+    };
+  }
+
+  if ("childrenPreference" in body) {
+    if (body.childrenPreference === null || body.childrenPreference === "") {
+      patch.childrenPreference = null;
+    } else if (
+      body.childrenPreference === "open" ||
+      body.childrenPreference === "yes" ||
+      body.childrenPreference === "no" ||
+      body.childrenPreference === "discuss"
+    ) {
+      patch.childrenPreference = body.childrenPreference;
+    } else {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "Invalid childrenPreference.") };
+    }
+  }
+
+  for (const arrField of [
+    "languages",
+    "preferredLocations",
+    "maritalStatusPreferences",
+    "dealBreakers",
+  ] as const) {
+    if (arrField in body) {
+      const cleaned = cleanStringArray(body[arrField], 15, arrField === "dealBreakers" ? 160 : 64);
+      if (!cleaned) {
+        return { ok: false, response: apiError(400, "BAD_REQUEST", `${arrField} must be an array of strings.`) };
+      }
+      patch[arrField] = cleaned;
+    }
+  }
+
+  if ("lifestylePreferences" in body) {
+    if (
+      typeof body.lifestylePreferences === "object" &&
+      body.lifestylePreferences !== null &&
+      !Array.isArray(body.lifestylePreferences)
+    ) {
+      const cleanObj: Record<string, string> = {};
+      for (const [k, v] of Object.entries(body.lifestylePreferences as Record<string, unknown>)) {
+        if (typeof v === "string" && k.length <= 48 && v.length <= 300) {
+          cleanObj[k] = v.trim();
+        }
+      }
+      patch.lifestylePreferences = cleanObj;
+    } else {
+      return { ok: false, response: apiError(400, "BAD_REQUEST", "lifestylePreferences must be an object.") };
+    }
+  }
+
+  if ("prepPledgeAccepted" in body && typeof body.prepPledgeAccepted === "boolean") {
+    patch.prepPledgeAccepted = body.prepPledgeAccepted;
+  }
+
+  return { ok: true, patch };
+}
+
 export function canSendMessage(
   actor: ActorContext,
   proposal: ProposalRecord,
@@ -496,6 +859,8 @@ export function toSafeProposalProjection(
     expiresAt: proposal.expiresAt,
     pairUstadhApproved: proposal.pairUstadhApproved,
     pairUstadhahApproved: proposal.pairUstadhahApproved,
+    proposerAcceptedAt: proposal.proposerAcceptedAt ?? null,
+    recipientAcceptedAt: proposal.recipientAcceptedAt ?? null,
     createdAt: proposal.createdAt,
   };
 }

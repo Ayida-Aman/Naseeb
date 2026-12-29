@@ -3,7 +3,7 @@ import {
   apiError,
   extractIdempotencyKey,
   resolveActorContext,
-  validateProfileOnboardingInput,
+  validateFullOnboardingInput,
 } from "@/lib/server/contracts";
 import {
   SupabaseNaseebStore,
@@ -13,6 +13,11 @@ import {
   resolvePersistenceMode,
   type SupabaseLikeClient,
 } from "@/lib/server/store";
+import {
+  computeOnboardingProgress,
+  mapFullProfileRow,
+  onboardingPatchToRow,
+} from "@/lib/server/supabase-queries";
 import { NASEEB_STATUS } from "@/lib/states";
 import {
   createSupabaseServerClient,
@@ -36,37 +41,64 @@ export async function GET(request: NextRequest) {
   const mode = resolvePersistenceMode(actorRes.source);
   if (mode === "supabase") {
     const client = await createSupabaseServerClient();
-    const service = createSupabaseServiceClient();
     if (client) {
-      const adapter = new SupabaseNaseebStore(
-        client as unknown as SupabaseLikeClient,
-        service as unknown as SupabaseLikeClient | null,
-      );
-      const profile = await adapter.getProfile(actorRes.actor.id);
-      if (!profile) {
+      const { data: row, error } = await client
+        .from("profiles")
+        .select("*")
+        .eq("id", actorRes.actor.id)
+        .maybeSingle();
+
+      if (error || !row) {
         const err = apiError(404, "NOT_FOUND", "Profile not found.");
         return NextResponse.json(err.body, {
           status: err.status,
           headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
         });
       }
-      const wali = profile.waliId ? await adapter.getProfile(profile.waliId) : null;
-      const hasVerifiedWali =
-        wali?.role === "wali" && wali.verificationStatus === "verified";
+
+      const profile = mapFullProfileRow(row as Record<string, unknown>);
+      const { data: waliLinkRow } = await client
+        .from("wali_links")
+        .select("id, wali_id, relationship, status, confirmed_at, verified_at, created_at")
+        .eq("seeker_id", profile.id)
+        .in("status", ["pending_wali", "confirmed_by_wali", "verified_by_scholar"])
+        .maybeSingle();
+
+      let hasVerifiedWali = false;
+      if (profile.waliId) {
+        const service = createSupabaseServiceClient();
+        const checker = service ?? client;
+        const { data: waliRow } = await checker
+          .from("profiles")
+          .select("role, verification_status")
+          .eq("id", profile.waliId)
+          .maybeSingle();
+        hasVerifiedWali =
+          waliRow?.role === "wali" && waliRow?.verification_status === "verified";
+      }
+
+      const onboarding = computeOnboardingProgress(profile, Boolean(waliLinkRow));
       return NextResponse.json(
         {
           persistence: "supabase",
           profile: {
-            id: profile.id,
-            role: profile.role,
-            displayAlias: profile.displayAlias,
-            verificationStatus: profile.verificationStatus,
-            waliId: profile.waliId,
+            ...profile,
             hasVerifiedWali,
             gatedStatus: hasVerifiedWali
               ? NASEEB_STATUS.PENDING_PAIR_APPROVAL
               : NASEEB_STATUS.LOCKED_NO_WALI,
           },
+          waliLink: waliLinkRow
+            ? {
+                id: String(waliLinkRow.id),
+                waliId: String(waliLinkRow.wali_id),
+                relationship: String(waliLinkRow.relationship),
+                status: String(waliLinkRow.status),
+                confirmedAt: waliLinkRow.confirmed_at ? String(waliLinkRow.confirmed_at) : null,
+                verifiedAt: waliLinkRow.verified_at ? String(waliLinkRow.verified_at) : null,
+              }
+            : null,
+          onboarding,
         },
         {
           status: 200,
@@ -120,7 +152,21 @@ async function handleWrite(request: NextRequest) {
 
   const mode = resolvePersistenceMode(actorRes.source);
   if (mode === "supabase") {
-    const parsed = validateProfileOnboardingInput(actorRes.actor.id, body);
+    const rawObj =
+      typeof body === "object" && body !== null && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    const waliLinkEmail =
+      typeof rawObj.waliEmail === "string" ? rawObj.waliEmail.trim().toLowerCase() : "";
+    const waliLinkId =
+      typeof rawObj.waliId === "string" ? rawObj.waliId.trim() : "";
+
+    // Strip waliEmail/waliId from profile update body so profile validator stays clean.
+    const profileBody = { ...rawObj };
+    delete profileBody.waliEmail;
+    delete profileBody.waliId;
+
+    const parsed = validateFullOnboardingInput(profileBody);
     if (!parsed.ok) {
       return NextResponse.json(parsed.response.body, {
         status: parsed.response.status,
@@ -135,48 +181,114 @@ async function handleWrite(request: NextRequest) {
         client as unknown as SupabaseLikeClient,
         service as unknown as SupabaseLikeClient | null,
       );
-      const saved = await adapter.upsertOwnOnboardingProfile(actorRes.actor.id, {
-        displayAlias: parsed.displayAlias,
-        waliId: parsed.waliId,
-        hasWaliField: parsed.hasWaliField,
-      });
-      if (!saved.ok) {
-        const err = apiError(saved.status, saved.code, saved.message);
-        return NextResponse.json(err.body, {
-          status: err.status,
-          headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
-        });
+
+      const updateRow = onboardingPatchToRow(parsed.patch);
+      if (Object.keys(updateRow).length > 0) {
+        const { error: updErr } = await client
+          .from("profiles")
+          .update(updateRow)
+          .eq("id", actorRes.actor.id);
+
+        if (updErr) {
+          const status = updErr.code === "42501" ? 403 : 400;
+          const err = apiError(
+            status,
+            status === 403 ? "FORBIDDEN" : "BAD_REQUEST",
+            updErr.message,
+          );
+          return NextResponse.json(err.body, {
+            status: err.status,
+            headers: { "Cache-Control": "no-store", "X-Store-Mode": mode },
+          });
+        }
       }
-      const wali = saved.profile.waliId
-        ? await adapter.getProfile(saved.profile.waliId)
-        : null;
-      const hasVerifiedWali =
-        wali?.role === "wali" && wali.verificationStatus === "verified";
+
+      // Optional relational wali link request (by wali profile UUID or email lookup).
+      let waliLinkMessage: string | null = null;
+      if ((waliLinkId || waliLinkEmail) && actorRes.actor.role === "seeker") {
+        let resolvedWaliId: string | null = waliLinkId || null;
+        if (!resolvedWaliId && waliLinkEmail && service) {
+          const { data: matchWali } = await service
+            .from("profiles")
+            .select("id, role")
+            .eq("contact_email", waliLinkEmail)
+            .eq("role", "wali")
+            .maybeSingle();
+          if (matchWali?.id) {
+            resolvedWaliId = String(matchWali.id);
+          } else {
+            waliLinkMessage =
+              "No registered wali account matched that email yet. Ask your wali to register first.";
+          }
+        }
+
+        if (resolvedWaliId && resolvedWaliId !== actorRes.actor.id) {
+          const { error: linkErr } = await client.from("wali_links").insert({
+            seeker_id: actorRes.actor.id,
+            wali_id: resolvedWaliId,
+            relationship: parsed.patch.waliRelationship?.trim() || "Wali",
+            status: "pending_wali",
+          });
+          if (linkErr) {
+            if (linkErr.code === "23505") {
+              waliLinkMessage = "You already have an active wali link request.";
+            } else {
+              waliLinkMessage = linkErr.message;
+            }
+          } else {
+            waliLinkMessage = "Wali link request sent for confirmation.";
+          }
+        }
+      }
+
+      const { data: updatedRow } = await client
+        .from("profiles")
+        .select("*")
+        .eq("id", actorRes.actor.id)
+        .single();
+
+      const profile = mapFullProfileRow(updatedRow as Record<string, unknown>);
+      const { data: waliLinkRow } = await client
+        .from("wali_links")
+        .select("id, wali_id, relationship, status, confirmed_at, verified_at")
+        .eq("seeker_id", profile.id)
+        .in("status", ["pending_wali", "confirmed_by_wali", "verified_by_scholar"])
+        .maybeSingle();
 
       await adapter.appendAuditEvent({
         actorId: actorRes.actor.id,
         actorRole: actorRes.actor.role,
         eventType: "PROFILE_ONBOARDING_UPDATED",
-        entityId: saved.profile.id,
-        reasonCode: parsed.hasWaliField ? "WALI_LINK_UPDATED" : "ALIAS_UPDATED",
-        metadata: { hasWaliId: saved.profile.waliId !== null },
+        entityId: profile.id,
+        reasonCode: "ONBOARDING_SAVED",
+        metadata: {
+          updatedFields: Object.keys(updateRow),
+          pledgeAccepted: Boolean(profile.pledgeAcceptedAt),
+        },
         createdAt: new Date().toISOString(),
       });
 
+      const onboarding = computeOnboardingProgress(profile, Boolean(waliLinkRow));
       return NextResponse.json(
         {
           persistence: "supabase",
           profile: {
-            id: saved.profile.id,
-            role: saved.profile.role,
-            displayAlias: saved.profile.displayAlias,
-            verificationStatus: saved.profile.verificationStatus,
-            waliId: saved.profile.waliId,
-            hasVerifiedWali,
-            gatedStatus: hasVerifiedWali
+            ...profile,
+            hasVerifiedWali: Boolean(profile.waliVerifiedAt),
+            gatedStatus: profile.waliVerifiedAt
               ? NASEEB_STATUS.PENDING_PAIR_APPROVAL
               : NASEEB_STATUS.LOCKED_NO_WALI,
           },
+          waliLink: waliLinkRow
+            ? {
+                id: String(waliLinkRow.id),
+                waliId: String(waliLinkRow.wali_id),
+                relationship: String(waliLinkRow.relationship),
+                status: String(waliLinkRow.status),
+              }
+            : null,
+          waliLinkMessage,
+          onboarding,
         },
         {
           status: 200,

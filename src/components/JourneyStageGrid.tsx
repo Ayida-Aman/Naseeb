@@ -32,9 +32,9 @@ const STAGES = [
     group: "foundation" as const,
     groupLabel: "Foundation",
     title: "Prepare",
-    body: "Short marriage preparation modules, assessments, and readiness pledge.",
-    href: "/seeker",
-    cta: "Seeker workspace",
+    body: "Upload a certificate, complete an external course, or pass a scholar knowledge check.",
+    href: "/prepare",
+    cta: "Preparation hub",
     status: NASEEB_STATUS.LOCKED_NO_WALI,
   },
   {

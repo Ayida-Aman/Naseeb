@@ -668,6 +668,12 @@ export class SupabaseNaseebStore {
     };
   }
 
+  /**
+   * Persist policy-evaluated message using the privileged server client when available
+   * so 'allowed' and 'redacted' messages succeed while `messages_insert_seeker` RLS
+   * remains fail-closed (`held_for_review`) for direct client inserts.
+   * NEVER stores raw leaked contact text for redacted or held records.
+   */
   async createMessage(input: {
     threadId: string;
     senderId: string;
@@ -696,13 +702,17 @@ export class SupabaseNaseebStore {
           ? "redacted"
           : "held_for_review";
 
-    // Never persist raw leaked contact text for redacted or held records.
     const storedBody =
       policy.decision === "allow"
         ? input.rawBody.trim()
         : (policy.redacted_body ?? "[held for review]");
 
-    const { data, error } = await this.client
+    const writer =
+      moderationStatus === "held_for_review"
+        ? this.client
+        : (this.serviceClient ?? this.client);
+
+    const { data, error } = await writer
       .from("messages")
       .insert({
         thread_id: input.threadId,
@@ -1736,17 +1746,35 @@ export function handleProposalDecision(
       );
     }
 
-    updatedProposal.status = "active";
-    if (!thread) {
-      thread = store.createThread({
-        proposalId: updatedProposal.id,
-        stage: 6,
-        status: NASEEB_STATUS.PENDING_PAIR_APPROVAL,
-        coolingOffUntil: null,
-        createdAt,
-      });
+    if (actor.id === updatedProposal.proposerId) {
+      updatedProposal.proposerAcceptedAt = createdAt;
+    } else if (actor.id === updatedProposal.recipientId) {
+      updatedProposal.recipientAcceptedAt = createdAt;
     }
-    eventType = "PROPOSAL_ACCEPTED";
+
+    const bothAccepted = Boolean(
+      updatedProposal.proposerAcceptedAt && updatedProposal.recipientAcceptedAt,
+    );
+
+    if (bothAccepted) {
+      updatedProposal.status = "active";
+      if (!thread) {
+        thread = store.createThread({
+          proposalId: updatedProposal.id,
+          stage: 6,
+          status: NASEEB_STATUS.PENDING_PAIR_APPROVAL,
+          coolingOffUntil: null,
+          createdAt,
+        });
+      }
+      eventType = "PROPOSAL_ACCEPTED";
+    } else {
+      eventType = "PROPOSAL_CONSENT_RECORDED";
+      reasonCode =
+        actor.id === updatedProposal.proposerId
+          ? "PROPOSER_ACCEPTED"
+          : "RECIPIENT_ACCEPTED";
+    }
   } else if (action === "decline") {
     updatedProposal.status = "declined";
     updatedProposal.privateDeclineReason =
