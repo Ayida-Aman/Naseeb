@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getRoleHomePath } from "@/lib/ethiopia";
 
@@ -10,6 +11,7 @@ interface HeaderSession {
 }
 
 export function BrandHeader() {
+  const pathname = usePathname();
   const [session, setSession] = useState<HeaderSession | null>(null);
 
   useEffect(() => {
@@ -24,7 +26,7 @@ export function BrandHeader() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pathname]);
 
   const isAuthed = Boolean(session?.authenticated && session.actor);
   const homeHref = session?.actor ? getRoleHomePath(session.actor.role) : "/seeker";

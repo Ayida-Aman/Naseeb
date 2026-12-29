@@ -461,7 +461,7 @@ export default function SeekerPage() {
                   Your dashboard shows only real saved data. The next chunks unlock:
                 </p>
                 <ul className="checklist-dark">
-                  <li>Stage 02 &mdash; Marriage prep course &amp; quizzes (coming next)</li>
+                  <li>Stage 02 &mdash; Three-path preparation hub (live at /prepare)</li>
                   <li>Stage 04 &mdash; Interview scheduling with {data.expectedScholarRole}</li>
                   <li>Stage 06 &mdash; Curated question bank (3/day, 30/match)</li>
                   <li>Stage 07 &mdash; Wali escalation after 10 guided answers</li>

@@ -154,13 +154,15 @@ export function ScholarPrepareReview() {
         <h2 className="workspace-card__title">
           Certificate review queue ({submissions.filter((s) => s.status === "pending_review").length} pending)
         </h2>
-        <input
-          className="field__input"
-          placeholder="Rejection reason (required when rejecting a certificate)"
-          value={rejectReason}
-          onChange={(e) => setRejectReason(e.target.value)}
-          style={{ marginTop: 8 }}
-        />
+        {submissions.some((s) => s.status === "pending_review") && (
+          <input
+            className="field__input"
+            placeholder="Rejection reason (required when rejecting a certificate)"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            style={{ marginTop: 8 }}
+          />
+        )}
         {submissions.length === 0 ? (
           <p className="workspace-card__copy" style={{ marginTop: 12 }}>
             No certificate submissions in your desk yet.
@@ -203,22 +205,24 @@ export function ScholarPrepareReview() {
         <h2 className="workspace-card__title">
           Knowledge checks ({checks.filter((c) => ["requested", "scheduled", "reschedule_requested"].includes(c.status)).length} active)
         </h2>
-        <div className="form-grid-2" style={{ marginTop: 10 }}>
-          <input type="datetime-local" className="field__input" value={schedAt} onChange={(e) => setSchedAt(e.target.value)} aria-label="Appointment date and time" />
-          <select className="field__input" value={schedModality} onChange={(e) => setSchedModality(e.target.value as "in_person" | "online" | "phone")}>
-            <option value="in_person">In-person (default)</option>
-            <option value="online">Online</option>
-            <option value="phone">Phone</option>
-          </select>
-          <input className="field__input" placeholder="Approved public venue name (required in-person)" value={venueName} onChange={(e) => setVenueName(e.target.value)} />
-          <input className="field__input" placeholder="Approved venue address (never private residence)" value={venueAddress} onChange={(e) => setVenueAddress(e.target.value)} />
-          <input className="field__input" placeholder="Meeting instructions (optional)" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
-          <input className="field__input" placeholder="Outcome feedback (required on fail)" value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)} />
-          <label className="field">
-            <span className="field__label">Optional reassessment date (scholar-chosen)</span>
-            <input type="date" className="field__input" value={reassessAfter} onChange={(e) => setReassessAfter(e.target.value)} />
-          </label>
-        </div>
+        {checks.some((c) => ["requested", "scheduled", "reschedule_requested"].includes(c.status)) && (
+          <div className="form-grid-2" style={{ marginTop: 10 }}>
+            <input type="datetime-local" className="field__input" value={schedAt} onChange={(e) => setSchedAt(e.target.value)} aria-label="Appointment date and time" />
+            <select className="field__input" value={schedModality} onChange={(e) => setSchedModality(e.target.value as "in_person" | "online" | "phone")}>
+              <option value="in_person">In-person (default)</option>
+              <option value="online">Online</option>
+              <option value="phone">Phone</option>
+            </select>
+            <input className="field__input" placeholder="Approved public venue name (required in-person)" value={venueName} onChange={(e) => setVenueName(e.target.value)} />
+            <input className="field__input" placeholder="Approved venue address (never private residence)" value={venueAddress} onChange={(e) => setVenueAddress(e.target.value)} />
+            <input className="field__input" placeholder="Meeting instructions (optional)" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+            <input className="field__input" placeholder="Outcome feedback (required on fail)" value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)} />
+            <label className="field">
+              <span className="field__label">Optional reassessment date (scholar-chosen)</span>
+              <input type="date" className="field__input" value={reassessAfter} onChange={(e) => setReassessAfter(e.target.value)} />
+            </label>
+          </div>
+        )}
 
         {checks.length === 0 ? (
           <p className="workspace-card__copy" style={{ marginTop: 12 }}>

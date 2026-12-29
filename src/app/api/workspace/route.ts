@@ -286,7 +286,7 @@ export async function GET(request: NextRequest) {
     metadata: (a.metadata as Record<string, unknown>) ?? {},
     prevHash: String(a.prev_hash),
     eventHash: String(a.event_hash),
-    createdAt: String(a.created_at),
+    createdAt: new Date(String(a.created_at)).toISOString(),
   }));
   const chainCheck = verifyAuditChain(parsedAudit);
 

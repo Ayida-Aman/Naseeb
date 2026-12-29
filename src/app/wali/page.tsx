@@ -214,7 +214,7 @@ export default function WaliPage() {
             <div className="workspace-grid">
               <div style={{ display: "grid", gap: 20 }}>
                 <div className="workspace-card">
-                  <h2 className="workspace-card__title">Pending ward link requests</h2>
+                  <h2 className="workspace-card__title">Ward link requests &amp; history</h2>
                   {data.waliLinks.length === 0 ? (
                     <p className="workspace-card__copy">
                       No ward link requests yet. When a seeker invites your email

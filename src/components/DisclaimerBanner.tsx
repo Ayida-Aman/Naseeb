@@ -8,10 +8,10 @@ export function DisclaimerBanner() {
       <div className="wrap disclaimer-banner__inner">
         <span className="disclaimer-badge">Draft spec &middot; Non-fatwa</span>
         <p className="disclaimer-banner__text">
-          <strong>Find Your Naseeb</strong> is a draft product concept preview
-          &mdash; not a fatwa, legal opinion, or live service. Any religious
-          rulings require formal review by a qualified scholar board. No
-          accounts, matching, or database mutations exist in this shell.
+          <strong>Find Your Naseeb</strong> is a hackathon prototype &mdash; not
+          a fatwa, legal opinion, or Sharia-certified service. All religious
+          policies require formal review by qualified scholars. Identity
+          verification is a manual prototype workflow.
         </p>
       </div>
     </aside>
