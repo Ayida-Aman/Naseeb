@@ -10,6 +10,16 @@ interface HeaderSession {
   actor: { id: string; role: string } | null;
 }
 
+const WORKSPACE_PREFIXES = [
+  "/seeker",
+  "/onboarding",
+  "/prepare",
+  "/wali",
+  "/scholar",
+  "/admin",
+  "/closure",
+];
+
 export function BrandHeader() {
   const pathname = usePathname();
   const [session, setSession] = useState<HeaderSession | null>(null);
@@ -29,13 +39,16 @@ export function BrandHeader() {
   }, [pathname]);
 
   const isAuthed = Boolean(session?.authenticated && session.actor);
-  const homeHref = session?.actor ? getRoleHomePath(session.actor.role) : "/seeker";
+  const homeHref = session?.actor ? getRoleHomePath(session.actor.role) : "/auth";
+  const inWorkspace = WORKSPACE_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  );
 
   return (
     <header className="brand-header">
       <div className="wrap brand-header__inner">
         <Link
-          href="/"
+          href={isAuthed && inWorkspace ? homeHref : "/"}
           className="brand-mark-link"
           aria-label="Find Your Naseeb home"
         >
@@ -52,28 +65,20 @@ export function BrandHeader() {
         </Link>
 
         <div className="brand-header__nav">
-          <Link href="/#stages" className="brand-header__anchor">
-            Stages
-          </Link>
-          <Link href="/#principles" className="brand-header__anchor">
-            Principles
-          </Link>
-          {isAuthed && session?.actor ? (
+          {!inWorkspace && (
             <>
-              {session.actor.role === "seeker" && (
-                <>
-                  <Link href="/prepare" className="brand-header__anchor">
-                    Prepare
-                  </Link>
-                  <Link href="/onboarding" className="brand-header__anchor">
-                    Onboarding
-                  </Link>
-                </>
-              )}
-              <Link href={homeHref} className="cta cta--sm">
-                My Workspace
+              <Link href="/#stages" className="brand-header__anchor">
+                Stages
+              </Link>
+              <Link href="/#portals" className="brand-header__anchor">
+                Portals
               </Link>
             </>
+          )}
+          {isAuthed && session?.actor ? (
+            <Link href={homeHref} className="cta cta--sm">
+              My Workspace
+            </Link>
           ) : (
             <Link href="/auth" className="cta cta--sm">
               Sign in

@@ -1,33 +1,26 @@
-import { JourneyRail } from "@/components/JourneyRail";
-import { OnboardingWizard } from "@/components/OnboardingWizard";
 import { DevTestAccountsPanel } from "@/components/DevTestAccountsPanel";
-import { StageReveal } from "@/components/StageReveal";
+import { OnboardingWizard } from "@/components/OnboardingWizard";
+import { WorkspaceShell } from "@/components/WorkspaceShell";
+
+const SEEKER_NAV = [
+  { label: "Home", href: "/seeker" },
+  { label: "Prepare", href: "/prepare" },
+  { label: "Profile", href: "/onboarding" },
+  { label: "Proposals", href: "/seeker/proposals" },
+  { label: "Talk", href: "/seeker/talk" },
+] as const;
 
 export default function OnboardingPage() {
   return (
-    <div className="wrap">
-      <section className="workspace-top">
-        <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 03 Onboarding
-        </p>
-        <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
-          Complete your profile
-        </h1>
-        <p className="lead workspace-top__lead hero-enter hero-enter--delay-2">
-          Take five calm steps to record your background, marriage preferences,
-          and wali link. Every save persists directly to your account.
-        </p>
-        <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="03" />
-        </div>
-      </section>
-
-      <section style={{ paddingBottom: 72 }}>
-        <StageReveal>
-          <OnboardingWizard />
-          <DevTestAccountsPanel />
-        </StageReveal>
-      </section>
-    </div>
+    <WorkspaceShell
+      roleLabel="Seeker · Stage 03 Profile"
+      heading="Your profile & wali"
+      subtitle="Take five calm steps to share your background, preferences, and family link. Every save persists automatically."
+      navItems={SEEKER_NAV}
+      onSignOutRedirect="/auth/seeker"
+    >
+      <OnboardingWizard />
+      <DevTestAccountsPanel />
+    </WorkspaceShell>
   );
 }

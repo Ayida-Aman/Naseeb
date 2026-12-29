@@ -1,41 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { JourneyRail } from "@/components/JourneyRail";
-import { StageReveal } from "@/components/StageReveal";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { NASEEB_STATUS } from "@/lib/states";
-
-interface WorkspaceProposal {
-  id: string;
-  proposerId: string;
-  recipientId: string;
-  status: string;
-  pairUstadhApproved: boolean;
-  pairUstadhahApproved: boolean;
-  proposerAcceptedAt: string | null;
-  recipientAcceptedAt: string | null;
-}
-
-interface WorkspaceThread {
-  id: string;
-  proposalId: string;
-  stage: number;
-  status: string;
-  coolingOffUntil: string | null;
-  answeredQuestionsCount: number;
-}
-
-interface WorkspaceMessage {
-  id: string;
-  threadId: string;
-  senderId: string;
-  visibleBody: string | null;
-  moderationStatus: string;
-  dailySeq: number;
-}
+import { useEffect, useState } from "react";
+import { BrandLoader } from "@/components/BrandLoader";
+import { WorkspaceShell } from "@/components/WorkspaceShell";
+import { OFFICIAL_JOURNEY_STAGES } from "@/lib/states";
 
 interface SeekerWorkspaceData {
   actor: { id: string; role: string };
@@ -43,65 +12,33 @@ interface SeekerWorkspaceData {
   expectedScholarRole: string;
   assignedScholarAlias: string | null;
   hasVerifiedWali: boolean;
-  gatedStatus: string;
   profile: {
-    id: string;
-    role: string;
     displayAlias: string;
     gender: string | null;
     neighborhood: string | null;
     city: string;
-    verificationStatus: string;
-    identityVerificationStatus: string;
-    courseCompletedAt: string | null;
-    pledgeAcceptedAt: string | null;
     preparationMethod: string | null;
     preparationVerifiedAt: string | null;
     interviewStatus: string;
   };
-  waliLink: {
-    id: string;
-    relationship: string;
-    status: string;
-  } | null;
-  onboarding: {
-    completedSteps: number;
-    totalSteps: number;
-  };
-  proposals: WorkspaceProposal[];
-  threads: WorkspaceThread[];
-  messages: WorkspaceMessage[];
+  waliLink: { status: string } | null;
+  onboarding: { completedSteps: number; totalSteps: number };
+  proposals: Array<{ id: string; status: string }>;
+  threads: Array<{ id: string; status: string; stage: number }>;
 }
 
-function makeKey(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
+const SEEKER_NAV = [
+  { label: "Home", href: "/seeker" },
+  { label: "Prepare", href: "/prepare" },
+  { label: "Profile", href: "/onboarding" },
+  { label: "Proposals", href: "/seeker/proposals" },
+  { label: "Talk", href: "/seeker/talk" },
+] as const;
 
-export default function SeekerPage() {
-  const router = useRouter();
+export default function SeekerHomePage() {
   const [data, setData] = useState<SeekerWorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [declineNote, setDeclineNote] = useState("");
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const loadWorkspace = useCallback(async () => {
-    const res = await fetch("/api/workspace", { cache: "no-store" });
-    if (res.status === 401) {
-      setAuthError("Please sign in to view your Seeker Workspace.");
-      setData(null);
-      return;
-    }
-    if (!res.ok) {
-      setAuthError("Could not load workspace data.");
-      return;
-    }
-    const json = (await res.json()) as SeekerWorkspaceData;
-    setData(json);
-    setAuthError(null);
-  }, []);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -109,17 +46,22 @@ export default function SeekerPage() {
       .then(async (res) => {
         if (!active) return;
         if (res.status === 401) {
-          setAuthError("Please sign in to view your Seeker Workspace.");
+          setErrorMsg("Please sign in through the Seeker Portal to continue.");
           return;
         }
         if (!res.ok) {
-          setAuthError("Could not load workspace data.");
+          setErrorMsg("We could not load your journey right now.");
           return;
         }
-        setData((await res.json()) as SeekerWorkspaceData);
+        const json = (await res.json()) as SeekerWorkspaceData;
+        if (json.actor.role !== "seeker") {
+          setErrorMsg(`You are signed in as ${json.roleLabel}. Please use your assigned workspace.`);
+          return;
+        }
+        setData(json);
       })
       .catch(() => {
-        if (active) setAuthError("Network error while loading workspace.");
+        if (active) setErrorMsg("Network error while loading your journey.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -129,348 +71,150 @@ export default function SeekerPage() {
     };
   }, []);
 
-  async function handleSignOut() {
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) await supabase.auth.signOut();
-    await fetch("/api/auth/signout", { method: "POST" });
-    router.push("/auth");
-    router.refresh();
-  }
+  // Derive one calm, personal next step
+  let currentStageNum = 2;
+  let nextTitle = "Prepare at your own pace";
+  let nextBody =
+    "Choose the preparation path that fits you best: upload an existing certificate, study an external course, or meet a scholar for a knowledge check.";
+  let nextHref = "/prepare";
+  let nextCta = "Go to Preparation";
 
-  const proposal = data?.proposals[0] ?? null;
-  const thread = proposal
-    ? (data?.threads.find((t) => t.proposalId === proposal.id) ?? null)
-    : null;
-  const messages = thread
-    ? (data?.messages.filter((m) => m.threadId === thread.id) ?? [])
-    : [];
+  if (data) {
+    const activeProposal = data.proposals[0];
+    const activeThread = data.threads[0];
+    const prepDone = Boolean(data.profile.preparationVerifiedAt);
+    const profileDone = data.onboarding.completedSteps >= 5;
 
-  async function decide(action: "accept" | "decline") {
-    if (!proposal) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/proposals/${proposal.id}/decision`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": makeKey(`seeker-${action}`),
-        },
-        body: JSON.stringify({
-          action,
-          privateDeclineReason: action === "decline" ? declineNote : undefined,
-        }),
-      });
-      const json = (await res.json()) as { error?: { code: string; message: string } };
-      setFeedback(
-        res.ok
-          ? action === "accept"
-            ? "Your consent is recorded. Guided talk opens once both seekers consent."
-            : "Proposal respectfully declined. Any private note is visible only to scholars."
-          : `${res.status} ${json.error?.code ?? "ERROR"}: ${json.error?.message ?? "Action denied."}`,
-      );
-      await loadWorkspace();
-    } finally {
-      setBusy(false);
+    if (!prepDone) {
+      currentStageNum = 2;
+    } else if (!profileDone || !data.hasVerifiedWali) {
+      currentStageNum = 3;
+      nextTitle = "Share your story & involve your wali";
+      nextBody = !profileDone
+        ? "A few thoughtful details help your assigned scholar introduce you with care."
+        : "Your profile is ready. Once your wali confirms and is verified, you can move gently toward scholar review.";
+      nextHref = "/onboarding";
+      nextCta = profileDone ? "Check wali link" : "Continue profile";
+    } else if (activeThread && activeProposal?.status === "active") {
+      currentStageNum = 6;
+      nextTitle = "Your guided conversation is open";
+      nextBody =
+        "Take your time sharing honest, respectful answers. Your scholar desk supervises every step for everyone's peace of mind.";
+      nextHref = "/seeker/talk";
+      nextCta = "Open conversation";
+    } else if (activeProposal && activeProposal.status === "awaiting_response") {
+      currentStageNum = 5;
+      nextTitle = "A scholar-approved proposal awaits you";
+      nextBody =
+        "Both scholars have reviewed and approved this introduction. Take your time and respond privately whenever you feel ready.";
+      nextHref = "/seeker/proposals";
+      nextCta = "Review proposal";
+    } else {
+      currentStageNum = 4;
+      nextTitle = "You are ready for scholar care";
+      nextBody = `Your preparation and wali verification are complete. Your ${data.expectedScholarRole} will reach out when the next step is ready.`;
+      nextHref = "/seeker/proposals";
+      nextCta = "View proposals";
     }
   }
-
-  async function sendGuidedAnswer() {
-    if (!thread) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/threads/${thread.id}/messages`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": makeKey("seeker-msg"),
-        },
-        body: JSON.stringify({ body: draft }),
-      });
-      const json = (await res.json()) as {
-        policyDecision?: string;
-        reasonCodes?: string[];
-        error?: { code: string; message: string };
-      };
-      if (res.ok) {
-        setFeedback(
-          `Message processed: ${json.policyDecision}${(json.reasonCodes ?? []).length ? ` (${json.reasonCodes?.join(", ")})` : ""}`,
-        );
-        setDraft("");
-      } else {
-        setFeedback(
-          `${res.status} ${json.error?.code ?? "ERROR"}: ${json.error?.message ?? "Blocked."}`,
-        );
-      }
-      await loadWorkspace();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const isProposer = Boolean(proposal && data && proposal.proposerId === data.actor.id);
-  const myConsentRecorded = proposal
-    ? isProposer
-      ? Boolean(proposal.proposerAcceptedAt)
-      : Boolean(proposal.recipientAcceptedAt)
-    : false;
 
   return (
-    <div className="wrap">
-      <section className="workspace-top">
-        <div className="workspace-top__row">
-          <div>
-            <p className="eyebrow tabular-nums hero-enter">
-              Naseeb &middot; {data?.roleLabel ?? "Seeker"} Workspace
-            </p>
-            <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
-              {data?.profile.displayAlias
-                ? `Welcome, ${data.profile.displayAlias}`
-                : "Seeker Workspace"}
-            </h1>
-            <p className="lead workspace-top__lead hero-enter hero-enter--delay-2">
-              Separate private consent at every step. No wali can click for you,
-              and every guided answer is monitored &mdash;{" "}
-              <strong>your ustadh can read this.</strong>
-            </p>
+    <WorkspaceShell
+      roleLabel={data?.roleLabel ?? "Seeker"}
+      heading={data ? `Peace be upon you, ${data.profile.displayAlias}` : "Your Journey"}
+      subtitle={
+        data?.profile.gender === "female"
+          ? "A calm, protected space guided by an Ustadhah and your wali — with your private consent at every step."
+          : "A calm, intentional space guided by an Ustadh and your family — with one thoughtful match at a time."
+      }
+      navItems={SEEKER_NAV}
+      onSignOutRedirect="/auth/seeker"
+    >
+      {loading && <BrandLoader label="Loading your space..." size="md" />}
+
+      {!loading && errorMsg && (
+        <div className="workspace-card">
+          <h2 className="workspace-card__title">Sign in to continue</h2>
+          <p className="workspace-card__copy">{errorMsg}</p>
+          <div className="workspace-actions">
+            <Link href="/auth/seeker" className="cta">Go to Seeker Portal</Link>
           </div>
-          {data && (
-            <button type="button" className="cta cta--ghost cta--sm" onClick={handleSignOut}>
-              Sign out
-            </button>
-          )}
         </div>
-        <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="03" />
-        </div>
-      </section>
+      )}
 
-      <section style={{ paddingBottom: 72 }}>
-        <StageReveal>
-          {loading && (
-            <div className="workspace-card">
-              <p className="eyebrow">Loading your workspace...</p>
+      {!loading && data && (
+        <>
+          <div className="next-step-card">
+            <div>
+              <p className="workspace-card__label" style={{ marginBottom: 4 }}>
+                Your next step &middot; Stage 0{currentStageNum}
+              </p>
+              <h2 className="next-step-card__title">{nextTitle}</h2>
+              <p className="next-step-card__body">{nextBody}</p>
             </div>
-          )}
+            <Link href={nextHref} className="cta cta--ivory">
+              {nextCta} &rarr;
+            </Link>
+          </div>
 
-          {!loading && authError && (
+          <div className="journey-compact" aria-label="Eight-stage marriage journey progress">
+            {OFFICIAL_JOURNEY_STAGES.map((s) => {
+              const cls =
+                s.stage < currentStageNum
+                  ? "journey-compact__step journey-compact__step--done"
+                  : s.stage === currentStageNum
+                    ? "journey-compact__step journey-compact__step--current"
+                    : "journey-compact__step";
+              return (
+                <span key={s.num} className={cls}>
+                  <span className="tabular-nums">{s.num}</span>
+                  <span>{s.label}</span>
+                </span>
+              );
+            })}
+          </div>
+
+          <div className="form-grid-2">
             <div className="workspace-card">
-              <h2 className="workspace-card__title">Sign in required</h2>
-              <p className="workspace-card__copy">{authError}</p>
-              <div className="workspace-actions">
-                <Link href="/auth?next=/seeker" className="cta">
-                  Sign in or create account
+              <p className="eyebrow" style={{ marginBottom: 8 }}>Family &amp; Wali</p>
+              <h3 className="workspace-card__title" style={{ fontSize: 22 }}>
+                {data.hasVerifiedWali
+                  ? "Your wali is verified"
+                  : data.waliLink
+                    ? "Wali confirmation in progress"
+                    : "Not linked yet"}
+              </h3>
+              <p className="workspace-card__copy">
+                {data.hasVerifiedWali
+                  ? "Your family is quietly connected. Only you can accept or decline a proposal."
+                  : "Adding a trusted wali protects every conversation before introductions open."}
+              </p>
+              <div className="workspace-actions" style={{ marginTop: 16 }}>
+                <Link href="/onboarding" className="cta cta--ghost cta--sm">
+                  {data.hasVerifiedWali ? "View profile" : "Link your wali"}
                 </Link>
               </div>
             </div>
-          )}
 
-          {!loading && data && (
-            <div className="workspace-grid">
-              <div style={{ display: "grid", gap: 20 }}>
-                <div className="workspace-card">
-                  <div className="workspace-card__head">
-                    <h2 className="workspace-card__title" style={{ marginBottom: 0 }}>
-                      Your readiness &amp; wali status
-                    </h2>
-                    <span className="status-chip">{data.gatedStatus}</span>
-                  </div>
-                  <p className="workspace-card__copy">
-                    Role: <strong>{data.roleLabel}</strong>
-                    {data.profile.neighborhood ? ` · ${data.profile.neighborhood}, ${data.profile.city}` : ""}
-                    {" · "}Assigned desk:{" "}
-                    <strong>
-                      {data.assignedScholarAlias ?? `Pending (${data.expectedScholarRole})`}
-                    </strong>
-                  </p>
-
-                  <ul className="state-ledger">
-                    <li>
-                      <span>Stage 02 preparation</span>
-                      <span className="status-chip">
-                        {data.profile.preparationVerifiedAt
-                          ? `verified · ${data.profile.preparationMethod}`
-                          : "pending"}
-                      </span>
-                    </li>
-                    <li>
-                      <span>Onboarding profile</span>
-                      <span className="status-chip tabular-nums">
-                        {data.onboarding.completedSteps} / {data.onboarding.totalSteps} steps
-                      </span>
-                    </li>
-                    <li>
-                      <span>Identity verification (prototype)</span>
-                      <span className="status-chip">
-                        {data.profile.identityVerificationStatus}
-                      </span>
-                    </li>
-                    <li>
-                      <span>Wali link</span>
-                      <span className="status-chip">
-                        {data.hasVerifiedWali
-                          ? "verified"
-                          : data.waliLink
-                            ? data.waliLink.status
-                            : NASEEB_STATUS.LOCKED_NO_WALI}
-                      </span>
-                    </li>
-                    <li>
-                      <span>Scholar interview</span>
-                      <span className="status-chip">{data.profile.interviewStatus}</span>
-                    </li>
-                  </ul>
-
-                  <div className="workspace-actions">
-                    <Link href="/prepare" className="cta cta--sm">
-                      {data.profile.preparationVerifiedAt
-                        ? "View preparation"
-                        : "Verify preparation"}
-                    </Link>
-                    <Link href="/onboarding" className="cta cta--ghost cta--sm">
-                      {data.onboarding.completedSteps < 5
-                        ? "Continue onboarding"
-                        : "Edit profile"}
-                    </Link>
-                    <Link href="/closure" className="cta cta--ghost cta--sm">
-                      Pause &amp; closure
-                    </Link>
-                  </div>
-                </div>
-
-                <div className="workspace-card">
-                  <h2 className="workspace-card__title">Active proposal &amp; guided talk</h2>
-                  {!proposal ? (
-                    <p className="workspace-card__copy">
-                      No active proposal yet. Once your wali is verified, your
-                      marriage preparation course is complete, and your scholar
-                      interview approves readiness, a scholar pair can send one
-                      thoughtful proposal at a time.
-                    </p>
-                  ) : (
-                    <>
-                      <ul className="state-ledger">
-                        <li>
-                          <span>Proposal status</span>
-                          <span className="status-chip">{proposal.status}</span>
-                        </li>
-                        <li>
-                          <span>Pair scholar approval</span>
-                          <span className="status-chip tabular-nums">
-                            U:{proposal.pairUstadhApproved ? "Y" : "N"} / A:{proposal.pairUstadhahApproved ? "Y" : "N"}
-                          </span>
-                        </li>
-                        <li>
-                          <span>Independent consent</span>
-                          <span className="status-chip tabular-nums">
-                            P:{proposal.proposerAcceptedAt ? "Y" : "N"} / R:{proposal.recipientAcceptedAt ? "Y" : "N"}
-                          </span>
-                        </li>
-                        <li>
-                          <span>Match thread</span>
-                          <span className="status-chip tabular-nums">
-                            {thread ? `Stage ${thread.stage} · ${thread.status}` : "not_open"}
-                          </span>
-                        </li>
-                      </ul>
-
-                      {proposal.status === "awaiting_response" && (
-                        <div style={{ marginTop: 20, display: "grid", gap: 12 }}>
-                          <input
-                            type="text"
-                            value={declineNote}
-                            onChange={(e) => setDeclineNote(e.target.value)}
-                            placeholder="Optional private decline reason (ustadh only)"
-                            className="field__input"
-                          />
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                            <button
-                              type="button"
-                              className="cta"
-                              disabled={busy || myConsentRecorded}
-                              onClick={() => decide("accept")}
-                            >
-                              {myConsentRecorded ? "Consent recorded" : "Accept proposal"}
-                            </button>
-                            <button
-                              type="button"
-                              className="cta cta--ghost"
-                              disabled={busy}
-                              onClick={() => decide("decline")}
-                            >
-                              Decline respectfully
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {thread && proposal.status === "active" && (
-                        <div className="guided-box">
-                          <p className="eyebrow" style={{ marginBottom: 8 }}>
-                            Guided answer &middot; max 300 chars
-                          </p>
-                          <textarea
-                            rows={3}
-                            maxLength={300}
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            placeholder="Share a respectful answer. Your ustadh can read this."
-                            className="field__input"
-                          />
-                          <div className="guided-box__foot">
-                            <span className="tabular-nums" style={{ fontSize: 12, color: "var(--color-ink-muted)" }}>
-                              {draft.length} / 300
-                            </span>
-                            <button
-                              type="button"
-                              className="cta cta--sm"
-                              disabled={busy || !draft.trim()}
-                              onClick={sendGuidedAnswer}
-                            >
-                              Send guided answer
-                            </button>
-                          </div>
-
-                          {messages.length > 0 && (
-                            <ul className="state-ledger" style={{ marginTop: 16 }}>
-                              {messages.map((m) => (
-                                <li key={m.id}>
-                                  <span>{m.visibleBody ?? "Held for scholar review"}</span>
-                                  <span className="status-chip tabular-nums">
-                                    #{m.dailySeq} &middot; {m.moderationStatus}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {feedback && (
-                    <p className="notice" role="status" style={{ marginTop: 16 }}>
-                      {feedback}
-                    </p>
-                  )}
-                </div>
+            <div className="workspace-card">
+              <p className="eyebrow" style={{ marginBottom: 8 }}>Scholar Supervision</p>
+              <h3 className="workspace-card__title" style={{ fontSize: 22 }}>
+                {data.assignedScholarAlias ?? `Assigned ${data.expectedScholarRole} pending`}
+              </h3>
+              <p className="workspace-card__copy">
+                {data.profile.preparationVerifiedAt
+                  ? `Preparation verified (${data.profile.preparationMethod}). Interview scheduling is an upcoming release.`
+                  : "Complete Stage 02 preparation whenever you are ready to move closer to your scholar introduction."}
+              </p>
+              <div className="workspace-actions" style={{ marginTop: 16 }}>
+                <Link href="/prepare" className="cta cta--ghost cta--sm">
+                  {data.profile.preparationVerifiedAt ? "View preparation" : "Choose a path"}
+                </Link>
               </div>
-
-              <aside className="workspace-card workspace-card--dark" aria-label="Upcoming stages">
-                <p className="workspace-card__label">Upcoming milestones</p>
-                <p className="workspace-card__copy">
-                  Your dashboard shows only real saved data. The next chunks unlock:
-                </p>
-                <ul className="checklist-dark">
-                  <li>Stage 02 &mdash; Three-path preparation hub (live at /prepare)</li>
-                  <li>Stage 04 &mdash; Interview scheduling with {data.expectedScholarRole}</li>
-                  <li>Stage 06 &mdash; Curated question bank (3/day, 30/match)</li>
-                  <li>Stage 07 &mdash; Wali escalation after 10 guided answers</li>
-                </ul>
-              </aside>
             </div>
-          )}
-        </StageReveal>
-      </section>
-    </div>
+          </div>
+        </>
+      )}
+    </WorkspaceShell>
   );
 }

@@ -1,32 +1,24 @@
-import { JourneyRail } from "@/components/JourneyRail";
 import { PrepareHub } from "@/components/PrepareHub";
-import { StageReveal } from "@/components/StageReveal";
+import { WorkspaceShell } from "@/components/WorkspaceShell";
+
+const SEEKER_NAV = [
+  { label: "Home", href: "/seeker" },
+  { label: "Prepare", href: "/prepare" },
+  { label: "Profile", href: "/onboarding" },
+  { label: "Proposals", href: "/seeker/proposals" },
+  { label: "Talk", href: "/seeker/talk" },
+] as const;
 
 export default function PreparePage() {
   return (
-    <div className="wrap">
-      <section className="workspace-top">
-        <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 02 Prepare
-        </p>
-        <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
-          Preparation &amp; Verification
-        </h1>
-        <p className="lead workspace-top__lead hero-enter hero-enter--delay-2">
-          Verify your marriage preparation through one of three paths: upload an
-          existing certificate, complete an external course, or request a
-          scholar-led knowledge check.
-        </p>
-        <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="02" />
-        </div>
-      </section>
-
-      <section style={{ paddingBottom: 72 }}>
-        <StageReveal>
-          <PrepareHub />
-        </StageReveal>
-      </section>
-    </div>
+    <WorkspaceShell
+      roleLabel="Seeker · Stage 02 Prepare"
+      heading="Preparation & verification"
+      subtitle="Verify your preparation through one of three paths: upload a certificate, study an external course, or request an in-person knowledge check."
+      navItems={SEEKER_NAV}
+      onSignOutRedirect="/auth/seeker"
+    >
+      <PrepareHub />
+    </WorkspaceShell>
   );
 }

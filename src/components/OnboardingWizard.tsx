@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BrandLoader } from "@/components/BrandLoader";
 import {
   ADDIS_ABABA_NEIGHBORHOODS,
   CHILDREN_PREFERENCE_OPTIONS,
@@ -266,11 +267,7 @@ export function OnboardingWizard() {
   }
 
   if (loading) {
-    return (
-      <div className="workspace-card">
-        <p className="eyebrow">Loading your onboarding profile...</p>
-      </div>
-    );
+    return <BrandLoader label="Loading your onboarding profile..." size="md" />;
   }
 
   if (!profile) {

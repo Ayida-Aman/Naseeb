@@ -80,11 +80,11 @@ export default function HomePage() {
                 guides the conversation, and brings in the families.
               </p>
               <div className="hero__actions hero-enter hero-enter--delay-2">
-                <Link href="#stages" className="cta">
-                  Explore stages
+                <Link href="/auth/seeker" className="cta">
+                  Seeker Portal
                 </Link>
-                <Link href="/seeker" className="cta cta--ghost">
-                  Open seeker shell
+                <Link href="#portals" className="cta cta--ghost">
+                  All Role Portals
                 </Link>
               </div>
             </div>
@@ -254,6 +254,72 @@ export default function HomePage() {
         </div>
       </section>
 
+      <section id="portals" className="band" aria-labelledby="portals-heading">
+        <div className="wrap">
+          <StageReveal>
+            <div className="centered-head">
+              <p className="eyebrow">Dedicated entry points</p>
+              <h2 id="portals-heading" style={{ marginTop: 10 }}>
+                Enter by Role
+              </h2>
+              <p className="lead">
+                Every role uses a focused, uncluttered workspace tailored to its
+                exact responsibilities.
+              </p>
+            </div>
+          </StageReveal>
+
+          <StageReveal delayMs={60}>
+            <div className="portal-grid">
+              <Link href="/auth/seeker" className="portal-card">
+                <div>
+                  <span className="stage-card__badge">Male &amp; Female</span>
+                  <h3 className="portal-card__title">Seeker Portal</h3>
+                  <p className="portal-card__body">
+                    Register or sign in for your personal journey, preparation,
+                    profile, and proposals.
+                  </p>
+                </div>
+                <span className="stage-card__link">Sign in / register &rarr;</span>
+              </Link>
+              <Link href="/auth/wali" className="portal-card">
+                <div>
+                  <span className="stage-card__badge">Family</span>
+                  <h3 className="portal-card__title">Wali Portal</h3>
+                  <p className="portal-card__body">
+                    Confirm ward links and follow progress updates with clear
+                    consent boundaries.
+                  </p>
+                </div>
+                <span className="stage-card__link">Wali sign in &rarr;</span>
+              </Link>
+              <Link href="/auth/scholar" className="portal-card">
+                <div>
+                  <span className="stage-card__badge">Ustadh &amp; Ustadhah</span>
+                  <h3 className="portal-card__title">Scholar Desk</h3>
+                  <p className="portal-card__body">
+                    Review certificates, schedule knowledge checks, and approve
+                    proposals as a pair.
+                  </p>
+                </div>
+                <span className="stage-card__link">Scholar sign in &rarr;</span>
+              </Link>
+              <Link href="/auth/admin" className="portal-card">
+                <div>
+                  <span className="stage-card__badge">Oversight</span>
+                  <h3 className="portal-card__title">Admin Console</h3>
+                  <p className="portal-card__body">
+                    Monitor platform counts, safety reports, and hash-chained
+                    audit verification.
+                  </p>
+                </div>
+                <span className="stage-card__link">Admin sign in &rarr;</span>
+              </Link>
+            </div>
+          </StageReveal>
+        </div>
+      </section>
+
       <section className="dark-banner-wrap" aria-labelledby="closing-heading">
         <div className="wrap">
           <StageReveal>
@@ -271,11 +337,11 @@ export default function HomePage() {
                 Begin With Intention
               </h2>
               <p className="dark-banner__lead">
-                Explore the read-only placeholder shells for Seeker, Wali,
-                Scholar, and Closure &mdash; no accounts or database writes.
+                Choose the portal that matches your role to continue calmly and
+                securely.
               </p>
-              <Link href="/seeker" className="cta cta--ivory">
-                Open Seeker Shell
+              <Link href="/auth" className="cta cta--ivory">
+                Choose Your Portal
               </Link>
             </div>
           </StageReveal>

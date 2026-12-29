@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { BrandLoader } from "@/components/BrandLoader";
 import { formatEatDateTime } from "@/lib/prepare";
 
 interface PrepareData {
@@ -242,11 +243,7 @@ export function PrepareHub() {
   }
 
   if (loading) {
-    return (
-      <div className="workspace-card">
-        <p className="eyebrow">Loading Stage 2 preparation options...</p>
-      </div>
-    );
+    return <BrandLoader label="Loading Stage 2 preparation options..." size="md" />;
   }
 
   if (!data) {

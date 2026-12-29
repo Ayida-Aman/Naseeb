@@ -17,6 +17,13 @@ function isProtectedPath(pathname: string): boolean {
   );
 }
 
+function getAuthPortalForPath(pathname: string): string {
+  if (pathname === "/wali" || pathname.startsWith("/wali/")) return "/auth/wali";
+  if (pathname === "/scholar" || pathname.startsWith("/scholar/")) return "/auth/scholar";
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return "/auth/admin";
+  return "/auth/seeker";
+}
+
 /**
  * Next.js 16 Proxy (replaces middleware.ts).
  * Refreshes @supabase/ssr session cookies via getUser() and redirects
@@ -58,7 +65,7 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   if (!user && isProtectedPath(pathname)) {
-    const loginUrl = new URL("/auth", request.url);
+    const loginUrl = new URL(getAuthPortalForPath(pathname), request.url);
     loginUrl.searchParams.set("next", pathname);
     const redirectResponse = NextResponse.redirect(loginUrl);
     for (const cookie of response.cookies.getAll()) {
