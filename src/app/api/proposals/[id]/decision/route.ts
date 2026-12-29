@@ -173,7 +173,7 @@ export async function POST(
         if (!thread) {
           const createdThread = await adapter.createThread({
             proposalId: proposal.id,
-            stage: 5,
+            stage: 6,
             status: NASEEB_STATUS.PENDING_PAIR_APPROVAL,
           });
           if (!createdThread.ok) {

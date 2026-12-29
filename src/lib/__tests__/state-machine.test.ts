@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { NASEEB_STATUS } from "../states";
 import {
+  NASEEB_STATUS,
+  OFFICIAL_JOURNEY_STAGES,
+} from "../states";
+import {
+  JOURNEY_STAGE_LABELS,
   assertStageTransition,
   assertStatusTransition,
   canTransitionStage,
@@ -116,27 +120,49 @@ describe("stage 1-8 state machine", () => {
     assert.doesNotThrow(() => assertStageTransition(7, 8, ctx));
   });
 
-  it("blocks Stage 3 -> 4 unless both ustadh and ustadhah approve", () => {
-    const ustadhOnly = canTransitionStage(3, 4, {
+  it("matches the official eight-stage journey labels separately from lifecycle statuses", () => {
+    assert.equal(OFFICIAL_JOURNEY_STAGES.length, 8);
+    assert.deepEqual(JOURNEY_STAGE_LABELS, {
+      1: "Join",
+      2: "Prepare",
+      3: "Profile",
+      4: "Meet Ustadh",
+      5: "Proposal",
+      6: "Guided Talk",
+      7: "Wali Escalation",
+      8: "Nikah",
+    });
+
+    // Confirm lifecycle statuses remain distinct from journey stage labels.
+    const labels = new Set<string>(Object.values(JOURNEY_STAGE_LABELS));
+    for (const status of Object.values(NASEEB_STATUS)) {
+      assert.equal(labels.has(status), false);
+    }
+  });
+
+  it("blocks Stage 4 -> 5 and 5 -> 6 unless both ustadh and ustadhah approve", () => {
+    const ustadhOnly45 = canTransitionStage(4, 5, {
       hasVerifiedWaliBothParties: true,
       pairUstadhApproved: true,
       pairUstadhahApproved: false,
     });
-    assert.equal(ustadhOnly.allowed, false);
-    assert.equal(ustadhOnly.reasonCode, "MISSING_PAIR_SCHOLAR_APPROVAL");
+    assert.equal(ustadhOnly45.allowed, false);
+    assert.equal(ustadhOnly45.reasonCode, "MISSING_PAIR_SCHOLAR_APPROVAL");
 
-    const ustadhahOnly = canTransitionStage(3, 4, {
+    const ustadhahOnly56 = canTransitionStage(5, 6, {
       hasVerifiedWaliBothParties: true,
       pairUstadhApproved: false,
       pairUstadhahApproved: true,
     });
-    assert.equal(ustadhahOnly.allowed, false);
-    assert.equal(ustadhahOnly.reasonCode, "MISSING_PAIR_SCHOLAR_APPROVAL");
+    assert.equal(ustadhahOnly56.allowed, false);
+    assert.equal(ustadhahOnly56.reasonCode, "MISSING_PAIR_SCHOLAR_APPROVAL");
   });
 
-  it("blocks Stage 2 -> 3 without verified walis for both parties", () => {
-    const res = canTransitionStage(2, 3, {
+  it("blocks Stage 4 -> 5 (Proposal) without verified walis for both parties", () => {
+    const res = canTransitionStage(4, 5, {
       hasVerifiedWaliBothParties: false,
+      pairUstadhApproved: true,
+      pairUstadhahApproved: true,
     });
     assert.equal(res.allowed, false);
     assert.equal(res.reasonCode, "MISSING_VERIFIED_WALI");

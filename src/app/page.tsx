@@ -110,7 +110,7 @@ export default function HomePage() {
           <StageReveal>
             <div className="sheet-stack" aria-label="Role shell concept preview">
               <div className="preview-sheet preview-sheet--back">
-                <span className="preview-sheet__tag tabular-nums">Stage 02</span>
+                <span className="preview-sheet__tag tabular-nums">Stage 03</span>
                 <p className="preview-sheet__title">Seeker shell</p>
                 <p className="preview-sheet__line">
                   Calm readiness state linked to family oversight before any
@@ -129,7 +129,7 @@ export default function HomePage() {
                     alt="Animated Naseeb emblem loop"
                   />
                 </div>
-                <span className="preview-sheet__tag tabular-nums">Stage 03</span>
+                <span className="preview-sheet__tag tabular-nums">Stage 05</span>
                 <p className="preview-sheet__title">Scholar shell</p>
                 <p className="preview-sheet__line">
                   One scholar-guided match at a time, with families brought in
@@ -165,7 +165,7 @@ export default function HomePage() {
             <div className="centered-head">
               <p className="eyebrow">Process specification</p>
               <h2 id="stages-heading" style={{ marginTop: 10 }}>
-                The Six Stages
+                The Eight Stages
               </h2>
               <p className="lead">
                 Filter the concept flow below to inspect each stage and open its

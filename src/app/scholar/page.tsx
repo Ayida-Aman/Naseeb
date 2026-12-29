@@ -164,7 +164,7 @@ export default function ScholarPage() {
     <div className="wrap">
       <section className="workspace-top">
         <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 03 Workspace
+          Naseeb &middot; Stage 05 Workspace
         </p>
         <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
           Scholar Pair Desk
@@ -175,7 +175,7 @@ export default function ScholarPage() {
           match percentages, ever.
         </p>
         <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="03" />
+          <JourneyRail mode="workspace" activeStage="05" />
         </div>
       </section>
 

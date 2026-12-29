@@ -3,14 +3,14 @@ import { NASEEB_STATUS, type NaseebStatus } from "./states";
 export type JourneyStage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export const JOURNEY_STAGE_LABELS: Readonly<Record<JourneyStage, string>> = {
-  1: "Preparation & Wali Link",
-  2: "Profile Readiness",
-  3: "Pair Scholar Approval",
-  4: "Proposal Response",
-  5: "Guided Questions",
-  6: "Wali Introduction",
-  7: "Family Decision & Nikah",
-  8: "Post-Outcome Closure",
+  1: "Join",
+  2: "Prepare",
+  3: "Profile",
+  4: "Meet Ustadh",
+  5: "Proposal",
+  6: "Guided Talk",
+  7: "Wali Escalation",
+  8: "Nikah",
 };
 
 export interface TransitionContext {
@@ -178,7 +178,7 @@ export function canTransitionStage(
     return {
       allowed: false,
       reasonCode: "TERMINAL_STATE",
-      message: "Stage 8 (Post-Outcome Closure) is terminal and cannot transition.",
+      message: "Stage 8 (Nikah) is terminal and cannot transition.",
     };
   }
 
@@ -190,35 +190,34 @@ export function canTransitionStage(
     };
   }
 
-  // Stage 8 respectful closure is always permitted from any open stage.
+  // Stage 8 (Nikah / terminal closure) is always reachable as an early respectful exit.
   if (to === 8) {
     return {
       allowed: true,
       reasonCode: "OK",
-      message: `Allowed stage transition: ${from} -> 8 (closure).`,
+      message: `Allowed stage transition: ${from} -> 8 (${JOURNEY_STAGE_LABELS[8]}).`,
     };
   }
 
-  // Entering Stage 3 or beyond requires verified walis for both parties.
-  if (to >= 3 && context.hasVerifiedWaliBothParties !== true) {
+  // Entering Stage 5 (Proposal) or beyond requires verified walis for both parties.
+  if (to >= 5 && context.hasVerifiedWaliBothParties !== true) {
     return {
       allowed: false,
       reasonCode: "MISSING_VERIFIED_WALI",
-      message: `Stage ${to} requires verified walis for both parties.`,
+      message: `Stage ${to} (${JOURNEY_STAGE_LABELS[to]}) requires verified walis for both parties.`,
     };
   }
 
-  // Leaving Stage 3 into Stage 4 requires dual ustadh + ustadhah approval.
+  // Advancing into Stage 5 (Proposal) or Stage 6 (Guided Talk) requires dual ustadh + ustadhah approval.
   if (
-    from === 3 &&
-    to === 4 &&
+    ((from === 4 && to === 5) || (from === 5 && to === 6)) &&
     !(context.pairUstadhApproved === true && context.pairUstadhahApproved === true)
   ) {
     return {
       allowed: false,
       reasonCode: "MISSING_PAIR_SCHOLAR_APPROVAL",
       message:
-        "Advancing from Stage 3 to Stage 4 requires both ustadh and ustadhah approval.",
+        `Advancing from Stage ${from} (${JOURNEY_STAGE_LABELS[from]}) to Stage ${to} (${JOURNEY_STAGE_LABELS[to]}) requires both ustadh and ustadhah approval.`,
     };
   }
 

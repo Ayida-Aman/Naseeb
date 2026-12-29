@@ -119,7 +119,7 @@ export default function WaliPage() {
     <div className="wrap">
       <section className="workspace-top">
         <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 05 Workspace
+          Naseeb &middot; Stage 07 Workspace
         </p>
         <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
           Wali Workspace
@@ -130,7 +130,7 @@ export default function WaliPage() {
           <strong>no wali can click accept or decline for the seeker.</strong>
         </p>
         <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="05" />
+          <JourneyRail mode="workspace" activeStage="07" />
         </div>
       </section>
 

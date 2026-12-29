@@ -267,7 +267,7 @@ export default function SeekerPage() {
     <div className="wrap">
       <section className="workspace-top">
         <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 02 Workspace
+          Naseeb &middot; Stage 03 Workspace
         </p>
         <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
           Seeker Workspace
@@ -278,7 +278,7 @@ export default function SeekerPage() {
           <strong>your ustadh can read this.</strong>
         </p>
         <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="02" />
+          <JourneyRail mode="workspace" activeStage="03" />
         </div>
       </section>
 

@@ -1661,12 +1661,12 @@ export function handleProposalDecision(
       updatedProposal.pairUstadhahApproved
     ) {
       if (thread) {
-        const stageCheck = canTransitionStage(thread.stage, 4, {
+        const stageCheck = canTransitionStage(thread.stage, 5, {
           hasVerifiedWaliBothParties: walisVerified,
           pairUstadhApproved: true,
           pairUstadhahApproved: true,
         });
-        if (!stageCheck.allowed && thread.stage === 3) {
+        if (!stageCheck.allowed && thread.stage === 4) {
           return rememberResponse(
             store,
             scope,
@@ -1682,7 +1682,7 @@ export function handleProposalDecision(
           );
         }
         if (stageCheck.allowed) {
-          thread = store.saveThread({ ...thread, stage: 4 });
+          thread = store.saveThread({ ...thread, stage: 5 });
         }
       }
       updatedProposal.status = "awaiting_response";
@@ -1740,7 +1740,7 @@ export function handleProposalDecision(
     if (!thread) {
       thread = store.createThread({
         proposalId: updatedProposal.id,
-        stage: 5,
+        stage: 6,
         status: NASEEB_STATUS.PENDING_PAIR_APPROVAL,
         coolingOffUntil: null,
         createdAt,

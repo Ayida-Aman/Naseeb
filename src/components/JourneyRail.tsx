@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 export const JOURNEY_STAGES = [
-  { num: "01", label: "Prepare", anchorId: "stage-01", href: "/#stage-01" },
-  { num: "02", label: "Profile", anchorId: "stage-02", href: "/seeker" },
-  { num: "03", label: "Scholar", anchorId: "stage-03", href: "/scholar" },
-  { num: "04", label: "Questions", anchorId: "stage-04", href: "/#stage-04" },
-  { num: "05", label: "Walis", anchorId: "stage-05", href: "/wali" },
-  { num: "06", label: "Nikah", anchorId: "stage-06", href: "/closure" },
+  { num: "01", label: "Join", anchorId: "stage-01", href: "/#stage-01" },
+  { num: "02", label: "Prepare", anchorId: "stage-02", href: "/#stage-02" },
+  { num: "03", label: "Profile", anchorId: "stage-03", href: "/seeker" },
+  { num: "04", label: "Meet Ustadh", anchorId: "stage-04", href: "/scholar" },
+  { num: "05", label: "Proposal", anchorId: "stage-05", href: "/scholar" },
+  { num: "06", label: "Guided Talk", anchorId: "stage-06", href: "/seeker" },
+  { num: "07", label: "Wali Escalation", anchorId: "stage-07", href: "/wali" },
+  { num: "08", label: "Nikah", anchorId: "stage-08", href: "/closure" },
 ] as const;
 
 export type JourneyStageNum = (typeof JOURNEY_STAGES)[number]["num"];
@@ -77,7 +79,7 @@ export function JourneyRail({
   return (
     <nav
       className={`journey-rail ${orientationClass}`}
-      aria-label="Naseeb six-stage journey"
+      aria-label="Naseeb eight-stage journey"
     >
       {JOURNEY_STAGES.map((stage) => {
         const isCurrent = stage.num === currentStage;

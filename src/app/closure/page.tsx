@@ -134,7 +134,7 @@ export default function ClosurePage() {
     <div className="wrap">
       <section className="workspace-top">
         <p className="eyebrow tabular-nums hero-enter">
-          Naseeb &middot; Stage 06 Workspace
+          Naseeb &middot; Stage 08 Workspace
         </p>
         <h1 className="workspace-top__heading hero-enter hero-enter--delay-1">
           Closure Workspace
@@ -145,7 +145,7 @@ export default function ClosurePage() {
           before re-entering the queue.
         </p>
         <div className="workspace-rail-wrap hero-enter hero-enter--delay-2">
-          <JourneyRail mode="workspace" activeStage="06" />
+          <JourneyRail mode="workspace" activeStage="08" />
         </div>
       </section>
 
