@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { BrandLoader } from "@/components/BrandLoader";
+import { BrandLoader, BrandLoaderMark } from "@/components/BrandLoader";
 import {
   ADDIS_ABABA_NEIGHBORHOODS,
   CHILDREN_PREFERENCE_OPTIONS,
@@ -547,13 +547,19 @@ export function OnboardingWizard() {
                 type="button"
                 className="cta"
                 disabled={saving}
+                aria-busy={saving}
                 onClick={() => saveCurrentStep(step < 5)}
               >
-                {saving
-                  ? "Saving..."
-                  : step < 5
-                    ? "Save & continue"
-                    : "Save onboarding"}
+                {saving ? (
+                  <>
+                    <BrandLoaderMark size={18} subtle />
+                    <span>Saving...</span>
+                  </>
+                ) : step < 5 ? (
+                  "Save & continue"
+                ) : (
+                  "Save onboarding"
+                )}
               </button>
               {step === 5 && (
                 <Link href="/seeker" className="cta cta--ghost">
