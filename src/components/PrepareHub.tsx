@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { BrandLoader } from "@/components/BrandLoader";
+import { BrandLoader, BrandLoaderMark } from "@/components/BrandLoader";
 import { formatEatDateTime } from "@/lib/prepare";
 
 interface PrepareData {
@@ -355,8 +355,15 @@ export function PrepareHub() {
                   />
                 </label>
                 <div>
-                  <button type="submit" className="cta" disabled={busy}>
-                    {busy ? "Uploading..." : "Submit certificate for manual review"}
+                  <button type="submit" className="cta" disabled={busy} aria-busy={busy}>
+                    {busy ? (
+                      <>
+                        <BrandLoaderMark size={18} subtle />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      "Submit certificate for manual review"
+                    )}
                   </button>
                 </div>
               </form>
@@ -511,8 +518,20 @@ export function PrepareHub() {
                 </label>
 
                 <div>
-                  <button type="submit" className="cta" disabled={busy || !data.profile.gender}>
-                    {busy ? "Submitting..." : "Request knowledge check"}
+                  <button
+                    type="submit"
+                    className="cta"
+                    disabled={busy || !data.profile.gender}
+                    aria-busy={busy}
+                  >
+                    {busy ? (
+                      <>
+                        <BrandLoaderMark size={18} subtle />
+                        <span>Submitting...</span>
+                      </>
+                    ) : (
+                      "Request knowledge check"
+                    )}
                   </button>
                 </div>
               </form>
