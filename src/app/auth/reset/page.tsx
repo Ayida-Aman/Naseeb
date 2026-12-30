@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { BrandLoaderMark } from "@/components/BrandLoader";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export default function ResetPasswordPage() {
@@ -85,10 +87,21 @@ export default function ResetPasswordPage() {
               {message}
             </p>
           )}
-          <button type="submit" className="cta" disabled={busy}>
-            {busy ? "Updating..." : "Update password"}
+          <button type="submit" className="cta" disabled={busy} aria-busy={busy}>
+            {busy ? (
+              <>
+                <BrandLoaderMark size={18} subtle />
+                <span>Updating...</span>
+              </>
+            ) : (
+              "Update password"
+            )}
           </button>
         </form>
+        <div className="auth-portal-footer">
+          <Link href="/auth">&larr; Back to sign in</Link>
+          <Link href="/">Home</Link>
+        </div>
       </div>
     </div>
   );

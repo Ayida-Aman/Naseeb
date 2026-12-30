@@ -342,6 +342,32 @@ h2 {
   border-color: var(--color-primary-deep);
 }
 
+.cta:disabled {
+  opacity: 0.72;
+  cursor: wait;
+  transform: none;
+}
+
+.cta:disabled:hover {
+  transform: none;
+}
+
+.cta:focus-visible,
+.filter-pill:focus-visible,
+.workspace-subnav__link:focus-visible,
+.portal-card:focus-visible,
+.dev-sidebar__btn:focus-visible,
+.dev-inline__btn:focus-visible,
+.brand-header__anchor:focus-visible,
+.auth-portal-footer a:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.dev-sidebar__btn:focus-visible {
+  outline-color: var(--color-blush);
+}
+
 .cta--sm {
   padding: 8px 16px;
   font-size: 13px;
@@ -1218,11 +1244,53 @@ h2 {
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 14px;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.field__input:hover:not(:disabled):not(:focus) {
+  border-color: rgba(62, 104, 91, 0.45);
 }
 
 .field__input:focus {
-  outline: 2px solid rgba(62, 104, 91, 0.35);
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(62, 104, 91, 0.16);
+}
+
+.field__input:focus-visible {
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(62, 104, 91, 0.2);
+}
+
+textarea.field__input {
+  min-height: 92px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+input[type="file"].field__input {
+  padding: 8px 10px;
+}
+
+input[type="file"].field__input::file-selector-button {
+  margin-right: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-canvas);
+  color: var(--color-primary-deep);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+input[type="file"].field__input::file-selector-button:hover {
+  background-color: var(--color-surface);
+  border-color: var(--color-primary);
 }
 
 .form-grid-2 {
@@ -1486,9 +1554,34 @@ h2 {
   font-weight: 700;
 }
 
+@keyframes workspace-settle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .workspace-shell__body {
   display: grid;
   gap: 20px;
+}
+
+.workspace-shell__body > .workspace-card,
+.workspace-shell__body > .next-step-card,
+.workspace-shell__body > .metric-grid {
+  animation: workspace-settle 220ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell__body > .workspace-card,
+  .workspace-shell__body > .next-step-card,
+  .workspace-shell__body > .metric-grid {
+    animation: none;
+  }
 }
 
 .next-step-card {
@@ -1962,6 +2055,29 @@ body:has(.portal-hub--compact) .site-footer {
   }
 }
 
+@media (max-width: 480px) {
+  .auth-split-wrap {
+    padding-inline: 16px;
+  }
+
+  .auth-split__form {
+    padding: 22px 18px;
+  }
+
+  .auth-tabs--compact {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .auth-tabs--compact .filter-pill {
+    flex: 1 1 auto;
+    padding: 7px 8px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    text-align: center;
+  }
+}
+
 /* Brand loading animation using /logo-motion/09-loader.svg — sits directly on canvas */
 @keyframes brand-loader-breathe {
   0%,
@@ -2022,9 +2138,42 @@ body:has(.portal-hub--compact) .site-footer {
   position: relative;
   display: block;
   border-radius: 24%;
+  background-image: url("/logo-motion/09-loader.svg");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
   box-shadow:
     0 12px 28px rgba(44, 82, 71, 0.18),
     0 2px 6px rgba(12, 28, 23, 0.08);
+}
+
+.brand-loader-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 24%;
+  vertical-align: middle;
+  background-image: url("/logo-motion/09-loader.svg");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+
+.brand-loader-icon--subtle {
+  opacity: 0.92;
+}
+
+/* Keep /auth/reset vertically balanced on desktop too */
+body:has(.auth-shell) {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+body:has(.auth-shell) > main {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .brand-loader__label {

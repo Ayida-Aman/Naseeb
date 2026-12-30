@@ -11,9 +11,9 @@ Use synthetic `.example` / reserved demo addresses and pass demo passwords via e
 
 | Handle / Alias | Role | Gender | Area (Addis Ababa) | Verification | Assigned Scholar / Link | Purpose in Demo |
 | --- | --- | --- | --- | --- | --- | --- |
-| `dawit-k` ("Dawit") | `seeker` | `male` | Megenagna | `verified` | Wali: `abebe-w`; Ustadh: `ustadh-bilal` | Completed course & interview; active guided-talk thread with **10 answered questions** (ready to escalate to wali). |
-| `sara-m` ("Sara") | `seeker` | `female` | Bole | `verified` | Wali: `abebe-w` (or separate female ward wali); Ustadhah: `ustadhah-amina` | Counterparty to `dawit-k` in active Stage 6 thread containing **1 held message** (zero-width obfuscation). |
-| `abebe-w` ("Uncle Abebe") | `wali` | `male` | Bole | `verified` | Linked to `sara-m` (and/or second ward) | Views ward progress, sees escalation unlock notice, schedules family meeting — cannot click accept/decline for ward. |
+| `abdellah-m` ("Abdellah M.") | `seeker` | `male` | Megenagna | `verified` | Wali: `hamza-w`; Ustadh: `ustadh-bilal` | Completed course & interview; active guided-talk thread with **10 answered questions** (ready to escalate to wali). |
+| `ametullah-h` ("Ametullah H.") | `seeker` | `female` | Bole | `verified` | Wali: `hamza-w` (or separate female ward wali); Ustadhah: `ustadhah-amina` | Counterparty to `abdellah-m` in active Stage 6 thread containing **1 held message** (zero-width obfuscation). |
+| `hamza-w` ("Uncle Hamza") | `wali` | `male` | Bole | `verified` | Linked to `ametullah-h` (and/or second ward) | Views ward progress, sees escalation unlock notice, schedules family meeting — cannot click accept/decline for ward. |
 | `ustadh-bilal` ("Ustadh Bilal") | `ustadh` | `male` | Kazanchis | `verified` | Pair with `ustadhah-amina` | Male seeker interviews, matching desk shortlist, male-side pair approval, held-message moderation. |
 | `ustadhah-amina` ("Ustadhah Amina") | `ustadhah` | `female` | CMC | `verified` | Pair with `ustadh-bilal` | Female seeker interviews, female-side pair approval, profile/photo review. |
 | `admin-ops` ("Naseeb Admin") | `admin` | — | Piassa | `verified` | Oversight | Role/verification approvals, complaints/reports queue, live `audit_events` hash-chain verifier, outcome metrics. |
@@ -22,7 +22,7 @@ Use synthetic `.example` / reserved demo addresses and pass demo passwords via e
 
 ## 2. Additional Interconnected Addis Ababa Seekers (For Rich Matching Desk Demo)
 
-To make the explainable shortlist realistic (filtering, deal-breakers, and non-percentage reasons), seed 6 extra seekers alongside `dawit-k` and `sara-m`:
+To make the explainable shortlist realistic (filtering, deal-breakers, and non-percentage reasons), seed 6 extra seekers alongside `abdellah-m` and `ametullah-h`:
 
 | Alias | Gender | Area | Age Band | Education / Occupation | Marital Status | Readiness State | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -41,18 +41,18 @@ Plus a second verified wali (`wali-hassan`, Piassa) linked to `hana-b` and `meri
 
 1. **Stage 2 Preparation Records & Question Bank:**
    - **No in-house course modules or quizzes** (replaced by the Three-Path Preparation & Verification System).
-   - Seed realistic Stage 2 examples: 1 **approved** certificate (`dawit-k`, placeholder synthetic PDF in private `prep-certificates` bucket), 1 **passed** knowledge check (`sara-m`, assessed by `ustadhah-amina`), 1 **pending_review** certificate (`omar-a`, ready for live manual approve/reject demo), 1 **rejected** certificate example with recorded reason, and 1 **requested** knowledge check awaiting scheduling.
+   - Seed realistic Stage 2 examples: 1 **approved** certificate (`abdellah-m`, placeholder synthetic PDF in private `prep-certificates` bucket), 1 **passed** knowledge check (`ametullah-h`, assessed by `ustadhah-amina`), 1 **pending_review** certificate (`omar-a`, ready for live manual approve/reject demo), 1 **rejected** certificate example with recorded reason, and 1 **requested** knowledge check awaiting scheduling.
    - 18 curated guided-talk questions across 5 topics (`Faith & Worship`, `Family & Wali`, `Finances & Living`, `Communication & Conflict`, `Children & Future`).
 2. **Proposals (Showing Every State):**
-   - **Active (`status = 'active'`):** `dawit-k` ↔ `sara-m` (both scholars approved, both seekers consented, `match_threads` at Stage 6).
+   - **Active (`status = 'active'`):** `abdellah-m` ↔ `ametullah-h` (both scholars approved, both seekers consented, `match_threads` at Stage 6).
    - **Pending Pair (`status = 'pending_pair'`):** `yusuf-t` ↔ `hana-b` (`pair_ustadh_approved = true`, `pair_ustadhah_approved = false`, 72h window open — ready for live Ustadhah approval click!).
    - **Closed Respectful (`status = 'closed_respectful'`):** Historical pair (`ibrahim-h` ↔ `meriem-s`, private decline reason visible to scholars only, recorded in `do_not_match`).
-3. **Guided Talk Thread (`dawit-k` ↔ `sara-m`):**
+3. **Guided Talk Thread (`abdellah-m` ↔ `ametullah-h`):**
    - 10 answered curated questions (`allowed`), unlocking the **"Escalate to wali"** button immediately in demos.
    - **1 held message** (`moderation_status = 'held_for_review'`, e.g., obfuscated `t\u200B.\u200Bme/demo_handle`) queued for scholar moderation review, with body hidden (`null`) from counterparty and wali projections.
    - **1 redacted message** (`moderation_status = 'redacted'`) demonstrating sanitized phone-number removal (`+251 9XX...` never persisted raw).
 4. **Pending Wali Escalation Case:**
-   - `dawit-k` ↔ `sara-m` can be escalated live during the judge demo, OR optionally include a second escalated sample record awaiting family meeting scheduling.
+   - `abdellah-m` ↔ `ametullah-h` can be escalated live during the judge demo, OR optionally include a second escalated sample record awaiting family meeting scheduling.
 5. **Audit Trail:**
    - Seed script appends deterministic hash-chained `audit_events` rows using `computeEventHash()` from `src/lib/audit.ts` so `/admin` displays a verified green chain immediately.
 

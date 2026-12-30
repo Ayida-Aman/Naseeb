@@ -93,7 +93,7 @@ export default function SeekerProposalsPage() {
 
   return (
     <WorkspaceShell
-      roleLabel={data?.roleLabel ?? "Seeker"}
+      roleLabel={data?.roleLabel ?? "Seeker Workspace"}
       heading="Proposals"
       subtitle="One thoughtful, scholar-approved introduction at a time — never swipe feeds or compatibility percentages."
       navItems={SEEKER_NAV}

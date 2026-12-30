@@ -104,7 +104,7 @@ export default function SeekerTalkPage() {
 
   return (
     <WorkspaceShell
-      roleLabel={data?.roleLabel ?? "Seeker"}
+      roleLabel={data?.roleLabel ?? "Seeker Workspace"}
       heading="Guided Talk"
       subtitle="Structured, respectful answers supervised by your scholar desk — no open chat or contact sharing."
       navItems={SEEKER_NAV}

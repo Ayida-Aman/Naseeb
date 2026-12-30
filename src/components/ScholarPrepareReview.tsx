@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { BrandLoader } from "@/components/BrandLoader";
 import { formatEatDateTime } from "@/lib/prepare";
 
 interface ScholarSubmission {
@@ -39,6 +40,8 @@ function makeKey(prefix: string): string {
 export function ScholarPrepareReview() {
   const [submissions, setSubmissions] = useState<ScholarSubmission[]>([]);
   const [checks, setChecks] = useState<ScholarKc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -66,13 +69,27 @@ export function ScholarPrepareReview() {
   useEffect(() => {
     let active = true;
     fetch("/api/scholar/prepare", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: { submissions: ScholarSubmission[]; knowledgeChecks: ScholarKc[] } | null) => {
-        if (!active || !json) return;
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          const err = (await res.json().catch(() => null)) as { error?: { message: string } } | null;
+          setErrorMsg(err?.error?.message ?? "Unable to load preparation review queue.");
+          return;
+        }
+        const json = (await res.json()) as {
+          submissions: ScholarSubmission[];
+          knowledgeChecks: ScholarKc[];
+        };
+        if (!active) return;
         setSubmissions(json.submissions);
         setChecks(json.knowledgeChecks);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setErrorMsg("Network error loading preparation review queue.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -146,6 +163,20 @@ export function ScholarPrepareReview() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (loading) {
+    return <BrandLoader label="Loading preparation queue..." size="md" />;
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="workspace-card">
+        <p className="notice notice--error" role="alert">
+          {errorMsg}
+        </p>
+      </div>
+    );
   }
 
   return (

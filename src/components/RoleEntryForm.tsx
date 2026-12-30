@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { BrandLoader } from "@/components/BrandLoader";
+import { BrandLoader, BrandLoaderMark } from "@/components/BrandLoader";
 import { DevTestAccountsPanel } from "@/components/DevTestAccountsPanel";
 import { getRoleHomePath } from "@/lib/ethiopia";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -252,7 +252,7 @@ function RoleEntryFormInner({
                     maxLength={64}
                     value={displayAlias}
                     onChange={(e) => setDisplayAlias(e.target.value)}
-                    placeholder="e.g. Dawit K."
+                    placeholder="e.g. Abdellah M."
                     className="field__input"
                   />
                 </label>
@@ -317,14 +317,19 @@ function RoleEntryFormInner({
               </p>
             )}
 
-            <button type="submit" className="cta" disabled={busy}>
-              {busy
-                ? "Please wait..."
-                : mode === "signin"
-                  ? "Sign in"
-                  : mode === "signup"
-                    ? "Create seeker account"
-                    : "Send recovery link"}
+            <button type="submit" className="cta" disabled={busy} aria-busy={busy}>
+              {busy ? (
+                <>
+                  <BrandLoaderMark size={18} subtle />
+                  <span>Please wait...</span>
+                </>
+              ) : mode === "signin" ? (
+                "Sign in"
+              ) : mode === "signup" ? (
+                "Create seeker account"
+              ) : (
+                "Send recovery link"
+              )}
             </button>
           </form>
 
