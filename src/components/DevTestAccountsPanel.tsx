@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { BrandLoaderMark } from "@/components/BrandLoader";
 
 export type TestAccountPortal = "seeker" | "wali" | "scholar" | "admin" | "all";
 
@@ -9,23 +10,23 @@ const TEST_ACCOUNTS = [
   {
     portal: "seeker" as const,
     label: "Male Seeker",
-    name: "Dawit K.",
+    name: "Abdellah M.",
     email: "male.seeker@naseeb.test",
     area: "Megenagna · Ustadh desk",
   },
   {
     portal: "seeker" as const,
     label: "Female Seeker",
-    name: "Sara M.",
+    name: "Ametullah H.",
     email: "female.seeker@naseeb.test",
     area: "Bole · Ustadhah desk",
   },
   {
     portal: "wali" as const,
     label: "Wali",
-    name: "Uncle Abebe",
+    name: "Uncle Hamza",
     email: "wali@naseeb.test",
-    area: "Bole · Dawit & Sara",
+    area: "Bole · Abdellah & Ametullah",
   },
   {
     portal: "scholar" as const,
@@ -123,8 +124,15 @@ export function DevTestAccountsPanel({
                 <strong>
                   {acc.label} &middot; {acc.name}
                 </strong>
-                <span className="dev-sidebar__action">
-                  {busyEmail === acc.email ? "Signing in..." : "Enter →"}
+                <span className="dev-sidebar__action" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {busyEmail === acc.email ? (
+                    <>
+                      <BrandLoaderMark size={15} subtle />
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    "Enter →"
+                  )}
                 </span>
               </div>
               <span className="dev-sidebar__meta">
@@ -164,8 +172,12 @@ export function DevTestAccountsPanel({
               <strong>
                 {acc.label} &middot; {acc.name}
               </strong>
-              <span className="dev-inline__go">
-                {busyEmail === acc.email ? "..." : "Sign in →"}
+              <span className="dev-inline__go" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                {busyEmail === acc.email ? (
+                  <BrandLoaderMark size={14} subtle />
+                ) : (
+                  "Sign in →"
+                )}
               </span>
             </div>
             <span className="dev-inline__meta">{acc.email}</span>
