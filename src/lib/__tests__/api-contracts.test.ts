@@ -925,7 +925,7 @@ describe("Chunk 7 — onboarding guardrails, safe thread reads & persistence mod
     }
 
     const forbiddenPriv = validateFullOnboardingInput({
-      displayAlias: "Dawit",
+      displayAlias: "Abdellah",
       identityVerificationStatus: "verified",
     });
     assert.equal(forbiddenPriv.ok, false);
