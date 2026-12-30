@@ -11,6 +11,22 @@ const SIZE_PX = {
   lg: 88,
 } as const;
 
+export function BrandLoaderMark({
+  size = 18,
+  subtle = false,
+}: {
+  size?: number;
+  subtle?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={subtle ? "brand-loader-icon brand-loader-icon--subtle" : "brand-loader-icon"}
+      style={{ width: size, height: size }}
+    />
+  );
+}
+
 export function BrandLoader({
   label = "Loading...",
   size = "md",
@@ -29,13 +45,9 @@ export function BrandLoader({
   return (
     <div className={classes} role="status" aria-live="polite" aria-label={label}>
       <span className="brand-loader__stage" aria-hidden="true">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/logo-motion/09-loader.svg"
-          alt=""
-          width={px}
-          height={px}
+        <span
           className="brand-loader__mark"
+          style={{ width: px, height: px }}
         />
       </span>
       {label && <p className="brand-loader__label">{label}</p>}
