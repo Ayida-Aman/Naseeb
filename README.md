@@ -10,6 +10,10 @@
   A scholar-led Muslim marriage platform prototype built around privacy, consent, and auditability &mdash; not a dating app.
 </p>
 
+<p align="center">
+  <em>Built to help single people finally get a wife (and give the aunties a well-deserved break from WhatsApp matchmaking), inshaAllah.</em>
+</p>
+
 ---
 
 **Find Your Naseeb** is a scholar-led Muslim marriage platform prototype designed around traditional matchmaking with modern privacy, consent, and auditability — **not** a dating app, swipe feed, or compatibility-score service.
