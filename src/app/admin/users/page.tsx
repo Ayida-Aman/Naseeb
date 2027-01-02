@@ -3,20 +3,13 @@
 import { useEffect, useState } from "react";
 import { BrandLoader } from "@/components/BrandLoader";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
+import { ADMIN_NAV } from "@/lib/workspace-nav";
 
 interface AdminUsersData {
   totalProfiles: number;
   pendingVerifications: number;
   roleCounts: Record<string, number>;
 }
-
-const ADMIN_NAV = [
-  { label: "Overview", href: "/admin" },
-  { label: "Users", href: "/admin/users" },
-  { label: "Preparation", href: "/admin/prepare" },
-  { label: "Reports", href: "/admin/reports" },
-  { label: "Audit Logs", href: "/admin/audit" },
-] as const;
 
 export default function AdminUsersPage() {
   const [data, setData] = useState<AdminUsersData | null>(null);

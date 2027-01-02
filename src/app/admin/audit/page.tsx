@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BrandLoader } from "@/components/BrandLoader";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
+import { ADMIN_NAV } from "@/lib/workspace-nav";
 
 interface AuditData {
   audit: {
@@ -18,14 +19,6 @@ interface AuditData {
     }>;
   };
 }
-
-const ADMIN_NAV = [
-  { label: "Overview", href: "/admin" },
-  { label: "Users", href: "/admin/users" },
-  { label: "Preparation", href: "/admin/prepare" },
-  { label: "Reports", href: "/admin/reports" },
-  { label: "Audit Logs", href: "/admin/audit" },
-] as const;
 
 export default function AdminAuditPage() {
   const [data, setData] = useState<AuditData | null>(null);

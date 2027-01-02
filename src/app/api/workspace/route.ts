@@ -102,23 +102,117 @@ export async function GET(request: NextRequest) {
         waliP?.role === "wali" && waliP?.verification_status === "verified";
     }
 
-    let assignedScholarAlias: string | null = null;
+    let assignedScholar: {
+      id: string;
+      displayAlias: string;
+      role: string;
+      bio: string | null;
+      credentials: string | null;
+      neighborhood: string | null;
+      assignedAt: string | null;
+    } | null = null;
     if (ownProfile.assignedScholarId && service) {
-      const { data: scholarP } = await service
-        .from("profiles")
-        .select("display_alias")
-        .eq("id", ownProfile.assignedScholarId)
-        .maybeSingle();
-      assignedScholarAlias = scholarP?.display_alias
-        ? String(scholarP.display_alias)
-        : null;
+      const [{ data: scholarP }, { data: assignRow }] = await Promise.all([
+        service
+          .from("profiles")
+          .select("id, display_alias, role, scholar_bio, scholar_credentials, neighborhood")
+          .eq("id", ownProfile.assignedScholarId)
+          .maybeSingle(),
+        service
+          .from("scholar_assignments")
+          .select("assigned_at")
+          .eq("seeker_id", ownProfile.id)
+          .eq("is_active", true)
+          .maybeSingle(),
+      ]);
+      if (scholarP) {
+        assignedScholar = {
+          id: String(scholarP.id),
+          displayAlias: String(scholarP.display_alias),
+          role: String(scholarP.role),
+          bio: scholarP.scholar_bio ? String(scholarP.scholar_bio) : null,
+          credentials: scholarP.scholar_credentials ? String(scholarP.scholar_credentials) : null,
+          neighborhood: scholarP.neighborhood ? String(scholarP.neighborhood) : null,
+          assignedAt: assignRow?.assigned_at ? String(assignRow.assigned_at) : null,
+        };
+      }
     }
+
+    let latestInterview: {
+      id: string;
+      scheduledAt: string;
+      modality: string;
+      venueName: string | null;
+      venueAddress: string | null;
+      meetingInstructions: string | null;
+      status: string;
+      outcome: string;
+      seekerConfirmedAt: string | null;
+      rescheduleRequestedAt: string | null;
+    } | null = null;
+    let notifications: Array<{ id: string; title: string; bodySafe: string; category: string; readAt: string | null; createdAt: string }> = [];
+    if (service) {
+      const [{ data: ivRow }, { data: notifRows }] = await Promise.all([
+        service
+          .from("interviews")
+          .select("id, scheduled_at, modality, location_label, venue_name, venue_address, meeting_instructions, status, outcome, seeker_confirmed_at, reschedule_requested_at")
+          .eq("seeker_id", ownProfile.id)
+          .order("scheduled_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        service
+          .from("notifications")
+          .select("id, title, body_safe, category, read_at, created_at")
+          .eq("recipient_id", ownProfile.id)
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ]);
+      if (ivRow) {
+        latestInterview = {
+          id: String(ivRow.id),
+          scheduledAt: String(ivRow.scheduled_at),
+          modality: String(ivRow.modality),
+          venueName: ivRow.venue_name ? String(ivRow.venue_name) : (ivRow.location_label ? String(ivRow.location_label) : null),
+          venueAddress: ivRow.venue_address ? String(ivRow.venue_address) : null,
+          meetingInstructions: ivRow.meeting_instructions ? String(ivRow.meeting_instructions) : null,
+          status: String(ivRow.status),
+          outcome: String(ivRow.outcome),
+          seekerConfirmedAt: ivRow.seeker_confirmed_at ? String(ivRow.seeker_confirmed_at) : null,
+          rescheduleRequestedAt: ivRow.reschedule_requested_at ? String(ivRow.reschedule_requested_at) : null,
+        };
+      }
+      notifications = (notifRows ?? []).map((n) => ({
+        id: String(n.id),
+        title: String(n.title),
+        bodySafe: String(n.body_safe),
+        category: String(n.category),
+        readAt: n.read_at ? String(n.read_at) : null,
+        createdAt: String(n.created_at),
+      }));
+    }
+
+    const prepVerified = Boolean(ownRow.preparation_verified_at);
+    const activeProposal = snapshot.proposals[0];
+    const matchingState =
+      activeProposal?.status === "active"
+        ? "in_guided_talk"
+        : activeProposal?.status === "awaiting_response"
+          ? "proposal_pending"
+          : !prepVerified
+            ? "awaiting_prep"
+            : !ownProfile.readyForMatchAt
+              ? "awaiting_interview"
+              : "ready_for_matching";
 
     return NextResponse.json(
       {
         ...base,
         expectedScholarRole: ownProfile.gender === "female" ? "ustadhah" : "ustadh",
-        assignedScholarAlias,
+        assignedScholarAlias: assignedScholar?.displayAlias ?? null,
+        assignedScholar,
+        latestInterview,
+        notifications,
+        matchingState,
         hasVerifiedWali,
         gatedStatus: hasVerifiedWali
           ? NASEEB_STATUS.PENDING_PAIR_APPROVAL
@@ -174,7 +268,7 @@ export async function GET(request: NextRequest) {
   }
 
   if (ownProfile.role === "ustadh" || ownProfile.role === "ustadhah") {
-    const [snapshot, { data: assignments }, { count: heldCount }] =
+    const [snapshot, { data: assignments }, { count: heldCount }, { count: upcomingIvCount }] =
       await Promise.all([
         fetchAuthorizedSnapshot(client, service, actorRes.actor),
         client
@@ -186,6 +280,11 @@ export async function GET(request: NextRequest) {
           .from("messages")
           .select("id", { count: "exact", head: true })
           .eq("moderation_status", "held_for_review"),
+        client
+          .from("interviews")
+          .select("id", { count: "exact", head: true })
+          .eq("scholar_id", ownProfile.id)
+          .in("status", ["scheduled", "reschedule_requested"]),
       ]);
 
     const assignedSeekerIds = (assignments ?? []).map((a) => String(a.seeker_id));
@@ -195,21 +294,36 @@ export async function GET(request: NextRequest) {
       gender: string | null;
       neighborhood: string | null;
       verificationStatus: string;
+      preparationVerifiedAt: string | null;
       interviewStatus: string;
+      readyForMatchAt: string | null;
+      hasVerifiedWali: boolean;
     }> = [];
+    let recommendationsPendingCount = 0;
 
     if (assignedSeekerIds.length > 0) {
-      const { data: sRows } = await client
-        .from("profiles")
-        .select("id, display_alias, gender, neighborhood, verification_status, interview_status")
-        .in("id", assignedSeekerIds);
+      const [{ data: sRows }, { count: recCount }] = await Promise.all([
+        client
+          .from("profiles")
+          .select("id, display_alias, gender, neighborhood, verification_status, preparation_verified_at, interview_status, ready_for_match_at, wali_id, wali_verified_at")
+          .in("id", assignedSeekerIds),
+        client
+          .from("match_recommendations")
+          .select("id", { count: "exact", head: true })
+          .in("for_seeker_id", assignedSeekerIds)
+          .in("status", ["shortlisted", "needs_review"]),
+      ]);
+      recommendationsPendingCount = recCount ?? 0;
       assignedSeekers = (sRows ?? []).map((s) => ({
         id: String(s.id),
         displayAlias: String(s.display_alias),
         gender: s.gender ? String(s.gender) : null,
         neighborhood: s.neighborhood ? String(s.neighborhood) : null,
         verificationStatus: String(s.verification_status),
+        preparationVerifiedAt: s.preparation_verified_at ? String(s.preparation_verified_at) : null,
         interviewStatus: String(s.interview_status),
+        readyForMatchAt: s.ready_for_match_at ? String(s.ready_for_match_at) : null,
+        hasVerifiedWali: Boolean(s.wali_id && s.wali_verified_at),
       }));
     }
 
@@ -219,6 +333,9 @@ export async function GET(request: NextRequest) {
         deskGenderScope: ownProfile.role === "ustadh" ? "male" : "female",
         assignedSeekers,
         heldMessagesCount: heldCount ?? 0,
+        upcomingInterviewsCount: upcomingIvCount ?? 0,
+        recommendationsPendingCount,
+        readyForMatchCount: assignedSeekers.filter((s) => Boolean(s.readyForMatchAt)).length,
         ...snapshot,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
@@ -245,6 +362,9 @@ export async function GET(request: NextRequest) {
     { count: openReports },
     { count: pendingCertificates },
     { count: pendingKnowledgeChecks },
+    { count: activeAssignmentsCount },
+    { count: scheduledInterviewsCount },
+    { count: shortlistedRecommendationsCount },
     { data: auditRows },
   ] = await Promise.all([
     service.from("profiles").select("role"),
@@ -264,6 +384,18 @@ export async function GET(request: NextRequest) {
       .from("knowledge_check_requests")
       .select("id", { count: "exact", head: true })
       .in("status", ["requested", "scheduled", "reschedule_requested"]),
+    service
+      .from("scholar_assignments")
+      .select("id", { count: "exact", head: true })
+      .eq("is_active", true),
+    service
+      .from("interviews")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["scheduled", "reschedule_requested"]),
+    service
+      .from("match_recommendations")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["shortlisted", "needs_review"]),
     service
       .from("audit_events")
       .select("id, actor_id, actor_role, event_type, entity_id, reason_code, metadata, prev_hash, event_hash, created_at")
@@ -299,6 +431,9 @@ export async function GET(request: NextRequest) {
       openReports: openReports ?? 0,
       pendingCertificates: pendingCertificates ?? 0,
       pendingKnowledgeChecks: pendingKnowledgeChecks ?? 0,
+      activeAssignmentsCount: activeAssignmentsCount ?? 0,
+      scheduledInterviewsCount: scheduledInterviewsCount ?? 0,
+      shortlistedRecommendationsCount: shortlistedRecommendationsCount ?? 0,
       audit: {
         count: parsedAudit.length,
         latestHash: parsedAudit.length > 0 ? parsedAudit[parsedAudit.length - 1].eventHash : null,

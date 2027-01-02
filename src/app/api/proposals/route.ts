@@ -16,6 +16,13 @@ import {
   type SupabaseLikeClient,
 } from "@/lib/server/store";
 import {
+  isPairBlockedByDoNotMatch,
+  loadActiveProposalSeekerIds,
+  loadVerifiedWaliIds,
+  rowToMatchableProfile,
+} from "@/lib/server/notify";
+import { getPoolEligibilityIssues } from "@/lib/matching";
+import {
   checkDbIdempotency,
   fetchAuthorizedSnapshot,
   saveDbIdempotency,
@@ -174,7 +181,42 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (client) {
+    if (client && service) {
+      // Enforce full Chunk 5 eligibility gates before initiating a live proposal.
+      const [{ data: propRow }, { data: recRow }, verifiedWaliIds, activeSeekerIds, dnmBlocked] =
+        await Promise.all([
+          service.from("profiles").select("*").eq("id", proposerId).maybeSingle(),
+          service.from("profiles").select("*").eq("id", recipientId).maybeSingle(),
+          loadVerifiedWaliIds(service),
+          loadActiveProposalSeekerIds(service),
+          isPairBlockedByDoNotMatch(service, proposerId, recipientId),
+        ]);
+
+      if (!propRow || !recRow) {
+        const err = apiError(404, "NOT_FOUND", "One or both seekers were not found.");
+        return NextResponse.json(err.body, { status: err.status, headers: { "Cache-Control": "no-store", "X-Store-Mode": mode } });
+      }
+      if (dnmBlocked) {
+        const err = apiError(409, "CONFLICT_INVALID_TRANSITION", "Pairing is blocked by do_not_match policy.");
+        return NextResponse.json(err.body, { status: err.status, headers: { "Cache-Control": "no-store", "X-Store-Mode": mode } });
+      }
+      const pProfile = rowToMatchableProfile(propRow as Record<string, unknown>, verifiedWaliIds, activeSeekerIds);
+      const rProfile = rowToMatchableProfile(recRow as Record<string, unknown>, verifiedWaliIds, activeSeekerIds);
+      if (pProfile.gender && rProfile.gender && pProfile.gender === rProfile.gender) {
+        const err = apiError(400, "BAD_REQUEST", "Proposals must be between opposite-gender seekers.");
+        return NextResponse.json(err.body, { status: err.status, headers: { "Cache-Control": "no-store", "X-Store-Mode": mode } });
+      }
+      const pIssues = getPoolEligibilityIssues(pProfile);
+      const rIssues = getPoolEligibilityIssues(rProfile);
+      if (pIssues.length > 0 || rIssues.length > 0) {
+        const err = apiError(
+          409,
+          "CONFLICT_INVALID_TRANSITION",
+          `Eligibility check failed: ${[...pIssues.map((i) => `Proposer: ${i}`), ...rIssues.map((i) => `Recipient: ${i}`)].join(" ")}`,
+        );
+        return NextResponse.json(err.body, { status: err.status, headers: { "Cache-Control": "no-store", "X-Store-Mode": mode } });
+      }
+
       const adapter = new SupabaseNaseebStore(
         client as unknown as SupabaseLikeClient,
         service as unknown as SupabaseLikeClient | null,

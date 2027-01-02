@@ -2176,6 +2176,101 @@ body:has(.auth-shell) > main {
   justify-content: center;
 }
 
+/* Chunk 5 — Interviews, Explainable Matching & Confirmation Dialogs */
+.c5-item-card {
+  border-radius: 16px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--color-canvas);
+  padding: 18px 20px;
+}
+
+.c5-item-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.c5-meta {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.c5-signal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.c5-signal-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+  margin-bottom: 6px;
+}
+
+.c5-signal-list {
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-ink-secondary);
+}
+
+.c5-private-note {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(62, 104, 91, 0.35);
+  background-color: var(--color-surface);
+  font-size: 12.5px;
+  color: var(--color-primary-deep);
+}
+
+.c5-inline-panel {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+  display: grid;
+  gap: 10px;
+}
+
+.c5-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgba(12, 28, 23, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.c5-dialog {
+  width: 100%;
+  max-width: 520px;
+  border-radius: 22px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--color-surface);
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(12, 28, 23, 0.22);
+}
+
+@media (max-width: 720px) {
+  .c5-signal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .brand-loader__label {
   font-size: 11.5px;
   font-weight: 500;

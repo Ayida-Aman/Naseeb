@@ -1,12 +1,6 @@
 import { ScholarPrepareReview } from "@/components/ScholarPrepareReview";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
-
-const SCHOLAR_NAV = [
-  { label: "Overview", href: "/scholar" },
-  { label: "Preparation", href: "/scholar/prepare" },
-  { label: "Seekers", href: "/scholar/seekers" },
-  { label: "Proposals", href: "/scholar/proposals" },
-] as const;
+import { SCHOLAR_NAV } from "@/lib/workspace-nav";
 
 export default function ScholarPreparePage() {
   return (

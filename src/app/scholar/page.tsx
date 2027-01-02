@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BrandLoader } from "@/components/BrandLoader";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
+import { SCHOLAR_NAV } from "@/lib/workspace-nav";
 
 interface ScholarWorkspaceData {
   actor: { id: string; role: string };
@@ -12,6 +13,9 @@ interface ScholarWorkspaceData {
   profile: { displayAlias: string };
   assignedSeekers: Array<{ id: string }>;
   heldMessagesCount: number;
+  upcomingInterviewsCount?: number;
+  readyForMatchCount?: number;
+  recommendationsPendingCount?: number;
   proposals: Array<{ id: string; status: string }>;
 }
 
@@ -19,13 +23,6 @@ interface ScholarPrepareCounts {
   pendingCerts: number;
   activeKcs: number;
 }
-
-const SCHOLAR_NAV = [
-  { label: "Overview", href: "/scholar" },
-  { label: "Preparation", href: "/scholar/prepare" },
-  { label: "Seekers", href: "/scholar/seekers" },
-  { label: "Proposals", href: "/scholar/proposals" },
-] as const;
 
 export default function ScholarHomePage() {
   const [data, setData] = useState<ScholarWorkspaceData | null>(null);
@@ -88,7 +85,11 @@ export default function ScholarHomePage() {
   const navWithBadges = SCHOLAR_NAV.map((item) =>
     item.href === "/scholar/prepare"
       ? { ...item, badge: totalPrepActions }
-      : item,
+      : item.href === "/scholar/interviews"
+        ? { ...item, badge: data?.upcomingInterviewsCount ?? 0 }
+        : item.href === "/scholar/matching"
+          ? { ...item, badge: data?.recommendationsPendingCount ?? 0 }
+          : item,
   );
 
   return (
@@ -101,7 +102,7 @@ export default function ScholarHomePage() {
             ? "Ustadh Desk"
             : "Scholar Desk"
       }
-      subtitle="Focused overview of your assigned seekers, Stage 02 preparation reviews, and dual-scholar proposal approvals."
+      subtitle="Focused overview of your assigned seekers, interviews, preparation reviews, explainable matching shortlist, and dual-scholar proposal approvals."
       navItems={navWithBadges}
       onSignOutRedirect="/auth/scholar"
     >
@@ -120,59 +121,63 @@ export default function ScholarHomePage() {
       {!loading && data && (
         <>
           <div className="metric-grid">
-            <Link href="/scholar/prepare" className="metric-card">
-              <span className="metric-card__label">Pending Certificates</span>
-              <span className="metric-card__value tabular-nums">{prepCounts.pendingCerts}</span>
-              <span className="metric-card__hint">Manual review queue</span>
+            <Link href="/scholar/interviews" className="metric-card">
+              <span className="metric-card__label">Upcoming Interviews</span>
+              <span className="metric-card__value tabular-nums">{data.upcomingInterviewsCount ?? 0}</span>
+              <span className="metric-card__hint">Scheduled &amp; reschedule requests</span>
             </Link>
             <Link href="/scholar/prepare" className="metric-card">
-              <span className="metric-card__label">Active Knowledge Checks</span>
-              <span className="metric-card__value tabular-nums">{prepCounts.activeKcs}</span>
-              <span className="metric-card__hint">Schedule &amp; record outcome</span>
+              <span className="metric-card__label">Preparation Queue</span>
+              <span className="metric-card__value tabular-nums">{totalPrepActions}</span>
+              <span className="metric-card__hint">
+                {prepCounts.pendingCerts} cert(s) &middot; {prepCounts.activeKcs} KC(s)
+              </span>
             </Link>
             <Link href="/scholar/seekers" className="metric-card">
               <span className="metric-card__label">Assigned Seekers</span>
               <span className="metric-card__value tabular-nums">{data.assignedSeekers.length}</span>
-              <span className="metric-card__hint">Scoped to {data.deskGenderScope} seekers</span>
-            </Link>
-            <Link href="/scholar/proposals" className="metric-card">
-              <span className="metric-card__label">Proposals / Held Msgs</span>
-              <span className="metric-card__value tabular-nums">
-                {data.proposals.length} / {data.heldMessagesCount}
+              <span className="metric-card__hint">
+                {data.readyForMatchCount ?? 0} ready for matching
               </span>
-              <span className="metric-card__hint">Pair approvals &amp; moderation</span>
+            </Link>
+            <Link href="/scholar/matching" className="metric-card">
+              <span className="metric-card__label">Matching Shortlist</span>
+              <span className="metric-card__value tabular-nums">{data.recommendationsPendingCount ?? 0}</span>
+              <span className="metric-card__hint">Explainable · zero percentages</span>
             </Link>
           </div>
 
           <div className="form-grid-2">
             <div className="workspace-card">
               <h2 className="workspace-card__title" style={{ fontSize: 22 }}>
-                Live workflows
+                Daily scholar workflows
               </h2>
               <p className="workspace-card__copy">
-                Review uploaded preparation certificates, schedule in-person
-                knowledge checks at approved venues, record pass/fail outcomes,
-                and approve dual-scholar proposals.
+                Conduct same-gender readiness interviews at approved venues, review Stage 02
+                preparation submissions, evaluate explainable non-percentage shortlists, and
+                approve proposals independently with your counterpart desk.
               </p>
               <div className="workspace-actions" style={{ marginTop: 16 }}>
-                <Link href="/scholar/prepare" className="cta cta--sm">
-                  Open preparation queue
+                <Link href="/scholar/interviews" className="cta cta--sm">
+                  Interviews
+                </Link>
+                <Link href="/scholar/matching" className="cta cta--ghost cta--sm">
+                  Explainable matching
                 </Link>
                 <Link href="/scholar/proposals" className="cta cta--ghost cta--sm">
-                  Proposal queue
+                  Proposals ({data.proposals.length})
                 </Link>
               </div>
             </div>
 
             <div className="workspace-card">
-              <span className="stage-card__badge">Upcoming features</span>
-              <h2 className="workspace-card__title" style={{ fontSize: 22, marginTop: 12 }}>
-                In upcoming chunks
+              <p className="eyebrow" style={{ marginBottom: 8 }}>Moderation status</p>
+              <h2 className="workspace-card__title" style={{ fontSize: 22 }}>
+                Held messages: <span className="tabular-nums">{data.heldMessagesCount}</span>
               </h2>
               <p className="workspace-card__copy">
-                Interview slot scheduling, the explainable non-percentage
-                matching shortlist, and held-message review actions are planned
-                next. Zero match percentages are ever generated.
+                Off-platform contact attempts are fail-closed and held automatically. Full
+                moderation review controls are planned in the next chunk.
               </p>
             </div>
           </div>

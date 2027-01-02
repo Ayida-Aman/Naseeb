@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BrandLoader } from "@/components/BrandLoader";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
+import { SCHOLAR_NAV } from "@/lib/workspace-nav";
 
 interface SafeProposal {
   id: string;
@@ -17,13 +18,6 @@ interface ScholarData {
   proposals: SafeProposal[];
   heldMessagesCount: number;
 }
-
-const SCHOLAR_NAV = [
-  { label: "Overview", href: "/scholar" },
-  { label: "Preparation", href: "/scholar/prepare" },
-  { label: "Seekers", href: "/scholar/seekers" },
-  { label: "Proposals", href: "/scholar/proposals" },
-] as const;
 
 function makeKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -96,8 +90,11 @@ export default function ScholarProposalsPage() {
         <div className="workspace-card">
           {(!data || data.proposals.length === 0) && (
             <p className="workspace-card__copy">
-              No proposals awaiting review right now. The explainable
-              non-percentage matching desk is an upcoming release.
+              No proposals awaiting review right now. Initiate a proposal from the{" "}
+              <a href="/scholar/matching" style={{ textDecoration: "underline" }}>
+                explainable matching desk
+              </a>{" "}
+              when a seeker is ready.
             </p>
           )}
 

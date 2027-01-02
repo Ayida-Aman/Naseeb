@@ -20,6 +20,7 @@ import {
   fetchLiveProposalById,
   saveDbIdempotency,
 } from "@/lib/server/supabase-queries";
+import { sendSafeNotification } from "@/lib/server/notify";
 import { canTransitionStatus } from "@/lib/state-machine";
 import { NASEEB_STATUS } from "@/lib/states";
 import {
@@ -462,6 +463,46 @@ export async function POST(
         },
         createdAt: nowIso,
       });
+
+      if (payload.action === "approve_ustadh" && proposalPatch.status === "awaiting_response") {
+        await Promise.all([
+          sendSafeNotification(service, {
+            recipientId: proposal.proposerId,
+            category: "proposal",
+            title: "A proposal is ready for your decision",
+            bodySafe: "Both scholars have approved an introduction. Review it privately in Proposals.",
+            entityType: "proposal",
+            entityId: proposal.id,
+          }),
+          sendSafeNotification(service, {
+            recipientId: proposal.recipientId,
+            category: "proposal",
+            title: "A proposal is ready for your decision",
+            bodySafe: "Both scholars have approved an introduction. Review it privately in Proposals.",
+            entityType: "proposal",
+            entityId: proposal.id,
+          }),
+        ]);
+      } else if (payload.action === "approve_ustadhah" && proposalPatch.status === "awaiting_response") {
+        await Promise.all([
+          sendSafeNotification(service, {
+            recipientId: proposal.proposerId,
+            category: "proposal",
+            title: "A proposal is ready for your decision",
+            bodySafe: "Both scholars have approved an introduction. Review it privately in Proposals.",
+            entityType: "proposal",
+            entityId: proposal.id,
+          }),
+          sendSafeNotification(service, {
+            recipientId: proposal.recipientId,
+            category: "proposal",
+            title: "A proposal is ready for your decision",
+            bodySafe: "Both scholars have approved an introduction. Review it privately in Proposals.",
+            entityType: "proposal",
+            entityId: proposal.id,
+          }),
+        ]);
+      }
 
       const responseBody = {
         persistence: "supabase",

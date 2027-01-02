@@ -1,13 +1,6 @@
 import { ScholarPrepareReview } from "@/components/ScholarPrepareReview";
 import { WorkspaceShell } from "@/components/WorkspaceShell";
-
-const ADMIN_NAV = [
-  { label: "Overview", href: "/admin" },
-  { label: "Users", href: "/admin/users" },
-  { label: "Preparation", href: "/admin/prepare" },
-  { label: "Reports", href: "/admin/reports" },
-  { label: "Audit Logs", href: "/admin/audit" },
-] as const;
+import { ADMIN_NAV } from "@/lib/workspace-nav";
 
 export default function AdminPreparePage() {
   return (

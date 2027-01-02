@@ -71,6 +71,9 @@ const ACCOUNTS = [
     service_areas: ["Megenagna", "Bole", "Kazanchis"],
     verification_status: "verified",
     accepting_knowledge_checks: true,
+    accepting_assignments: true,
+    scholar_credentials: "Islamic Studies · Addis Ababa Community Advisor",
+    scholar_bio: "Guides male seekers through readiness interviews and scholar-led matchmaking.",
   },
   {
     key: "ustadhah",
@@ -82,6 +85,9 @@ const ACCOUNTS = [
     service_areas: ["CMC", "Bole", "Megenagna"],
     verification_status: "verified",
     accepting_knowledge_checks: true,
+    accepting_assignments: true,
+    scholar_credentials: "Islamic Studies · Family & Sisters Advisor",
+    scholar_bio: "Guides female seekers privately through readiness interviews and thoughtful introductions.",
   },
   {
     key: "admin",
@@ -170,6 +176,9 @@ async function main() {
       verification_status: acc.verification_status,
       identity_verification_status: acc.verification_status,
       accepting_knowledge_checks: Boolean(acc.accepting_knowledge_checks ?? true),
+      accepting_assignments: Boolean(acc.accepting_assignments ?? true),
+      ...(acc.scholar_bio ? { scholar_bio: acc.scholar_bio } : {}),
+      ...(acc.scholar_credentials ? { scholar_credentials: acc.scholar_credentials } : {}),
     };
 
     const { error: profErr } = await supabase
@@ -189,6 +198,23 @@ async function main() {
       wali_relationship: "Uncle",
       wali_verified_at: nowIso,
       assigned_scholar_id: ids.ustadh,
+      date_of_birth: "1996-05-10",
+      education: "BSc Computer Science",
+      occupation: "Software Engineer",
+      languages: ["Amharic", "English"],
+      marital_status: "never_married",
+      has_children: false,
+      preferred_age_min: 22,
+      preferred_age_max: 30,
+      preferred_locations: ["Addis Ababa"],
+      religious_outlook: "Practicing Sunni",
+      living_plan: "Independent apartment in Addis Ababa",
+      marital_status_preferences: ["never_married"],
+      children_preference: "yes",
+      preparation_method: "certificate",
+      preparation_verified_at: nowIso,
+      course_completed_at: nowIso,
+      pledge_accepted_at: nowIso,
     })
     .eq("id", ids.male_seeker);
 
@@ -199,6 +225,23 @@ async function main() {
       wali_relationship: "Uncle",
       wali_verified_at: nowIso,
       assigned_scholar_id: ids.ustadhah,
+      date_of_birth: "1999-03-14",
+      education: "BSc Pharmacy",
+      occupation: "Clinical Pharmacist",
+      languages: ["Amharic", "English", "Arabic"],
+      marital_status: "never_married",
+      has_children: false,
+      preferred_age_min: 26,
+      preferred_age_max: 34,
+      preferred_locations: ["Addis Ababa"],
+      religious_outlook: "Practicing Sunni",
+      living_plan: "Independent apartment in Addis Ababa",
+      marital_status_preferences: ["never_married"],
+      children_preference: "yes",
+      preparation_method: "knowledge_check",
+      preparation_verified_at: nowIso,
+      course_completed_at: nowIso,
+      pledge_accepted_at: nowIso,
     })
     .eq("id", ids.female_seeker);
 
